@@ -10,6 +10,7 @@
 #include <time.h>
 #include "compat.h"
 
+#include "game_hooks.h"
 #include "hmap.h"
 #include "ns.h"
 #include "ns_internal.h"
@@ -112,6 +113,8 @@ static void addons_init(const char *exe_dir)
                 rt_log("[addon] %s" GT_SEP "%s: another add-on has that file, not used\n", d.cFileName, f.cFileName);
                 continue;
             }
+            if (!addtrack_accept(host_bundle, dir, f.cFileName))
+                continue;
             addon_files = realloc(addon_files, sizeof *addon_files * (addon_count + 1));
             AddonFile *a = &addon_files[addon_count++];
             snprintf(a->name, sizeof a->name, "%s", f.cFileName);

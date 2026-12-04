@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -33,6 +34,13 @@ LINUX_INI = (('read by gtracing.exe at', 'read by gtracing at'),
              ("(scaled with Windows' display scale)", "(scaled with the desktop's display scale)"))
 FOLDERS = os.path.join(TEMPLATES, 'folders')
 NOTE_DIRS = ('GTRacingFreemiumHD.app', 'patch', 'add-on')
+ADDON_SOURCE = os.path.join(ROOT, 'add-on')
+ADDON_SHIPPED = 'add-on/track/'
+ADDON_ZIP = 'GTRacing-Tracks-%s.zip'
+CONTENT_URL = os.path.join(ROOT, 'host', 'games', 'gtracing', 'content_url.h')
+MANIFEST = os.path.join(ROOT, 'host', 'games', 'gtracing', 'addon_manifest.gen.h')
+ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+ZIP_FILE_MODE = 0o644
 
 
 def fail(msg):
@@ -183,6 +191,7 @@ def tar_info(t):
     return t
 
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 from privacy_scan import mask, private_words, scan_bytes, scan_paths  # noqa: E402
 
@@ -193,6 +202,50 @@ def sha256(path):
         for b in iter(lambda: f.read(1 << 20), b''):
             h.update(b)
     return h.hexdigest()
+
+
+def addon_pack(version, out, force):
+    from make_manifest import collect, header
+    text = open(CONTENT_URL, encoding='ascii').read()
+    m = re.search(r'#define GT_ADDON_PACK_VERSION\s+"([^"]+)"', text)
+    if not m or m.group(1) != version:
+        fail('--version %s is not GT_ADDON_PACK_VERSION in host/games/gtracing/content_url.h' % version)
+    files = collect(ADDON_SOURCE)
+    if not files:
+        fail('no files in add-on/track')
+    rows = [(rel, os.path.getsize(path), sha256(path)) for rel, path in files]
+    if not all(rel.startswith(ADDON_SHIPPED) for rel, _, _ in rows):
+        fail('a file outside add-on/track would go into the pack')
+    if open(MANIFEST, encoding='ascii').read() != header(rows):
+        fail('add-on/track differs from addon_manifest.gen.h (run host/build.py first)')
+    zip_path = os.path.join(out, ADDON_ZIP % version)
+    if os.path.exists(zip_path):
+        if not force:
+            fail('%s exists (--force replaces it)' % zip_path)
+        os.remove(zip_path)
+    os.makedirs(out, exist_ok=True)
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for rel, path in files:
+            info = zipfile.ZipInfo(rel, ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = ZIP_FILE_MODE << 16
+            z.writestr(info, open(path, 'rb').read(), compresslevel=9)
+    with zipfile.ZipFile(zip_path) as z:
+        if z.testzip() is not None or sorted(z.namelist()) != sorted(rel for rel, _ in files):
+            fail('the add-on zip does not read back')
+        for rel, size, digest in rows:
+            data = z.read(rel)
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                fail('the add-on zip\'s %s differs from the list' % rel)
+    words = private_words()
+    bad = scan_paths([zip_path], words)
+    if bad:
+        os.remove(zip_path)
+        fail('private strings in the add-on zip:\n  ' + '\n  '.join(bad))
+    for rel, size, digest in rows:
+        print('  %-36s %9d  %s' % (rel, size, digest))
+    print('add-on zip: %s, %d files, %d bytes, sha256 %s; privacy scan: none found' %
+          (zip_path, len(rows), os.path.getsize(zip_path), sha256(zip_path)))
 
 
 def main():
@@ -207,6 +260,9 @@ def main():
         return default
     version = opt('--version', datetime.date.today().isoformat())
     out = os.path.abspath(opt('--out', os.path.join(ROOT, 'build', 'release')))
+    if '--addon' in args:
+        addon_pack(version, out, '--force' in args)
+        return
     with_patch = '--include-patch' in args
     linux = opt('--platform', 'windows') == 'linux'
     if opt('--platform', 'windows') not in ('windows', 'linux'):

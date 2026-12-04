@@ -126,7 +126,7 @@ static void load_defaults(void)
         {"GT_DEVICE", "ipad3"}, {"GT_RESOLUTION", "monitor"}, {"GT_WIDE", "monitor"},
         {"GT_FULLSCREEN", "1"}, {"GT_MSAA", "auto"},
         {"GT_POSTFX", "4"},
-        {"GT_CLOUD_BOARD_URL", "https://gt-redbull-board.gtracing-pc.workers.dev"},
+        {"GT_CLOUD_BOARD_URL", "https://gt-redbull-board.adriansyah101.workers.dev"},
         {"GT_LOBBY_URL", "https://gt-rooms.adriansyah101.workers.dev"},
     };
     for (size_t i = 0; i < sizeof defaults / sizeof defaults[0]; i++) {

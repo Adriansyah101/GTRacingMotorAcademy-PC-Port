@@ -4,6 +4,7 @@ import sys
 import zipfile
 
 ROOT_FOLDER = 'add-on'
+SHIPPED = ('track',)
 IGNORED = ('.part', '.bak', '.txt')
 
 
@@ -17,7 +18,14 @@ def sha256(path):
 
 def collect(folder):
     found = []
-    for d, dirs, names in os.walk(folder):
+    for sub in SHIPPED:
+        found += walk(folder, os.path.join(folder, sub))
+    return sorted(found)
+
+
+def walk(folder, top):
+    found = []
+    for d, dirs, names in os.walk(top):
         dirs.sort()
         for n in sorted(names):
             path = os.path.join(d, n)
@@ -29,7 +37,7 @@ def collect(folder):
             if not os.path.getsize(path):
                 raise SystemExit('%s: an empty file' % rel)
             found.append((ROOT_FOLDER + '/' + rel, path))
-    return sorted(found)
+    return found
 
 
 def header(rows):

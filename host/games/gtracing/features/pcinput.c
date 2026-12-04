@@ -16,6 +16,9 @@ static int key_nav_tap;
 static int key_nav_held;
 static int key_menu_used;
 #define PAUSE_X 48
+#define LIST_WHEEL_ROWS 3
+#define LIST_PAGE_ROWS 10
+#define LIST_ALL_ROWS 1000
 #define PAUSE_Y 46
 #define RESUME_X 226
 #define RESUME_Y 340
@@ -140,6 +143,8 @@ void ui_pointer_at(float *lx, float *ly)
     to_landscape(wx, wy, lx, ly);
 }
 
+float ui_list_rows;
+
 static int pad_tap_down_at;
 static float pad_tap_x0, pad_tap_y0;
 
@@ -216,10 +221,17 @@ static void test_keynav(void)
         SDL_PushEvent(&k);
         up_at = -1;
     } else if (up_at < 0 && *kn && sscanf(kn, "%d:%c", &f, &c) == 2 && now >= f) {
-        static const char from[] = "UDLRwasdEXc";
-        static const SDL_Keycode to[] = {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_W, SDLK_A, SDLK_S, SDLK_D, SDLK_RETURN, SDLK_ESCAPE, SDLK_C};
+        static const char from[] = "UDLRwasdEXcNPHZ";
+        static const SDL_Keycode to[] = {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_W, SDLK_A, SDLK_S, SDLK_D, SDLK_RETURN, SDLK_ESCAPE, SDLK_C,
+                                         SDLK_PAGEDOWN, SDLK_PAGEUP, SDLK_HOME, SDLK_END};
         const char *p = strchr(from, c);
-        if ((p && c) || (c >= 'a' && c <= 'z')) {
+        if (c == '+' || c == '-') {
+            memset(&k, 0, sizeof k);
+            k.type = SDL_EVENT_MOUSE_WHEEL, k.wheel.y = c == '+' ? -1.0f : 1.0f;
+            k.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+            SDL_PushEvent(&k);
+            dev_log("[ui] test wheel %c at frame %d\n", c, now);
+        } else if ((p && c) || (c >= 'a' && c <= 'z')) {
             memset(&k, 0, sizeof k);
             k.type = SDL_EVENT_KEY_DOWN, k.key.down = true;
             k.key.key = up_key = p && c ? to[p - from] : SDLK_A + (SDL_Keycode)(c - 'a');
@@ -260,6 +272,9 @@ static void key_event(const SDL_Event *e)
     }
     if (keymap_key(k, down, e->key.repeat))
         return;
+    if (down)
+        ui_list_rows += k == SDLK_PAGEDOWN ? LIST_PAGE_ROWS : k == SDLK_PAGEUP ? -LIST_PAGE_ROWS :
+                        k == SDLK_END ? LIST_ALL_ROWS : k == SDLK_HOME ? -LIST_ALL_ROWS : 0;
     int bit = k == SDLK_UP || k == SDLK_W ? 1 : k == SDLK_DOWN || k == SDLK_S ? 2 : k == SDLK_LEFT || k == SDLK_A ? 4 :
               k == SDLK_RIGHT || k == SDLK_D ? 8 :
               (k == SDLK_RETURN || k == SDLK_KP_ENTER) && !(e->key.mod & SDL_KMOD_ALT) ? 16 : k == SDLK_ESCAPE ? 32 : 0;
@@ -314,6 +329,7 @@ static void events(void)
         case SDL_EVENT_MOUSE_WHEEL:
             cursor_wake();
             ui_zoom_wheel += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+            ui_list_rows -= LIST_WHEEL_ROWS * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y);
             break;
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_MOTION:

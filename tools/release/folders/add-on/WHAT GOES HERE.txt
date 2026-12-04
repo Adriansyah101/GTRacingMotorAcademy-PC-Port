@@ -8,6 +8,9 @@ Each add-on is a folder of its own inside this one, for example:
     add-on\hyundai\...
     add-on\premium-audio\...
 
+add-on\track\ holds the Tsukuba Circuit track.  The first start downloads it and checks each file; the
+other add-on folders are never touched by that download.
+
 The game reads them at the next start.  To turn an add-on off, delete its folder or move it out of add-on\.
 A save that holds an add-on car still loads without that add-on: the car is hidden until the folder is back.
 

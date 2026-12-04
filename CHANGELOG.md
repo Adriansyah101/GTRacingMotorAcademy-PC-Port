@@ -7,6 +7,33 @@ Player-facing notes are in [`PATCHNOTES.md`](PATCHNOTES.md), fault details in [`
 
 ## [Unreleased]
 
+## [1.0.3]
+
+### Added
+
+- Tsukuba Circuit, an add-on track (`japan1`, track number 20) in `add-on\track`: `tools/track_build.py` compiles
+  `tools/tracks/japan1.json` into the track file and its two mesh and two texture packs, using only the game's own
+  textures and objects. Variants 2 and 3 hold the reverse direction (ribbon, waypoints and AI lines reversed), so the
+  R race style drives it backwards. Every file is a multiple of 32 bytes, as the game's buffered reader needs.
+- `features/addtrack.c` (`GT_ADDON_TRACKS`): an add-on `.ba2` is listed only when its section table is whole, its
+  four packs are there and its track number belongs to no built-in track and no earlier add-on track.
+- `tools/package_release.py --addon`: `build/release/GTRacing-Tracks-<version>.zip` from `add-on/track` only, checked
+  against `addon_manifest.gen.h`.
+- `GT_ADDON_PACK_URL` points at the release asset `GTRacing-Tracks-1.0.3.zip` (`content_url.h`).
+- `--selftest`: 127 checks.
+
+### Changed
+
+- `tools/make_manifest.py` lists only `add-on/track`, and `host/build.py` always writes the list from it. The 1.0.3
+  list holds the five track files.
+- `features/content.c` accepts list rows under `add-on/track/` only.
+- `GT_TEST_NO_HUD` (development builds) is off unless set to a frame number.
+- The Multiplayer screenshots show a race on Tsukuba Circuit.
+- The default `GT_CLOUD_BOARD_URL` is `https://gt-redbull-board.adriansyah101.workers.dev`; the old address no longer
+  answers.
+- The Red Bull leaderboard scrolls through all its players (mouse wheel 3 rows, a drag 1 row per row height, Page Up /
+  Page Down 10 rows, Home / End); before, only ten rows could be seen. Top 10 and My Rank set the starting row.
+
 ## [1.0.2]
 
 ### Added
@@ -164,7 +191,8 @@ Player-facing notes are in [`PATCHNOTES.md`](PATCHNOTES.md), fault details in [`
 - `gtracing.ini` parsing: malformed numbers take the default, out-of-range numbers are clamped, NaN and infinities are
   rejected, a UTF-8 BOM is skipped, over-long lines and invalid keys are skipped and logged.
 
-[Unreleased]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.0

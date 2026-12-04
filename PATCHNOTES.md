@@ -3,6 +3,38 @@
 Release notes for GTRacingMotorAcademy-PC-Port, the Windows and Linux port of GT Racing: Motor Academy Free+ HD
 1.3.4b. A name in `code` style is a key in `gtracing.ini`. The technical changes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+## v1.0.3
+
+**Download:** from [Releases](https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.3).
+
+| File | SHA-256 |
+|---|---|
+| `GTRacing-PC-Port-1.0.3-Windows-x86.zip` | `6baac04e09307a237e62908e14e0820e41ee9c111469d913b1327f3ec3bc997a` |
+| `GTRacing-PC-Port-1.0.3-Linux-x86.tar.gz` | `19979308516bce8e44d6799cbc382e6a73117e45a870e8be6f31a92a8709bba2` |
+| `GTRacing-Tracks-1.0.3.zip` | `7275374e6582dd235e43052a4c3a62eef0c392ff84b656aac074e72c374443e4` |
+
+Check them with `certutil -hashfile <file> SHA256` on Windows and `sha256sum <file>` on Linux. `SHA256SUMS.txt`
+inside each program archive lists each file in it.
+
+### New track: Tsukuba Circuit
+
+A new circuit made for the port, from the game's own textures and objects: a 2.045 km lap around the lake, with the
+big tyre arch, the start gantry, the paddock, grandstands and marshal posts.
+
+- Races, Ghost Race, the R (reverse) race style, dry and wet weather, and Online lobbies all work on it.
+- **Installed by itself:** the first start downloads `GTRacing-Tracks-1.0.3.zip` from this release into
+  `add-on\track` and checks each file's size and SHA-256. Your other add-on folders are not touched. Without a
+  connection, extract that zip into the game folder by hand.
+- `GT_ADDON_TRACKS=0` hides add-on tracks. A track is only listed when its files are whole, so a damaged or
+  half-copied track never crashes the track list.
+
+### Red Bull leaderboard
+
+- **Back online:** the leaderboard uses its new server address. The old one no longer answers, so 1.0.2 showed
+  only your own and your friends' times.
+- **Scrolling:** the whole list can now be seen. Use the mouse wheel, drag the list, or press Page Up / Page Down
+  and Home / End. Top 10 and My Rank still pick where the list starts.
+
 ## v1.0.2
 
 **Download:** from [Releases](https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.2).

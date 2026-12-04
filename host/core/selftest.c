@@ -459,6 +459,7 @@ static void content_checks(void)
 {
     char why[200] = "";
     CHECK(content_selftest(why, sizeof why), "content files: %s", why);
+    CHECK(addtrack_selftest(why, sizeof why), "add-on tracks: %s", why);
     CHECK(update_selftest(why, sizeof why), "update: %s", why);
 }
 

@@ -34,7 +34,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO = 'GTRacingMotorAcademy-PC-Port'
-GENERIC = {'users', 'documents', 'desktop', 'downloads', 'onedrive', 'appdata', 'program files', 'home', 'build'}
+GENERIC = {'users', 'documents', 'desktop', 'downloads', 'onedrive', 'appdata', 'program files', 'home', 'build', 'mnt'}
 
 
 def git_config(key):
@@ -50,7 +50,8 @@ def public_forms():
     if len(owner) < 3:
         return []
     return ['%s/%s' % (owner, REPO), '[%s](https://github.com/%s)' % (owner, owner),
-            'Copyright (c) 2026 %s' % owner, 'https://gt-rooms.%s.workers.dev' % owner]
+            'Copyright (c) 2026 %s' % owner, 'https://gt-rooms.%s.workers.dev' % owner,
+            'https://gt-redbull-board.%s.workers.dev' % owner]
 
 
 def private_words():

@@ -1,4 +1,4 @@
-GT Racing: Motor Academy HD - PC port 1.0.2 (Linux, x86)
+GT Racing: Motor Academy HD - PC port 1.0.3 (Linux, x86)
 ========================================================
 
 A static recompilation of the iPad game (free edition, version 1.3.4b) that runs on Linux as a 32-bit program.
@@ -50,6 +50,9 @@ Two folders next to gtracing add to the game.  The game runs without them.
                  game's own menus, add GT_PC_CONTROLS=0 to gtracing.ini.
     add-on/      extra content, one folder per add-on: more cars (Dodge, Ferrari, Hyundai), the paid edition's
                  extra licence tests and its 44 kHz audio
+    add-on/track the Tsukuba Circuit track, made for this port.  The first start downloads it
+                 (GTRacing-Tracks-1.0.3.zip from the same release) and checks each file.  Without a connection,
+                 unpack that zip into this folder by hand.  GT_ADDON_TRACKS=0 in gtracing.ini hides it.
 
 More notes are at:
     http://tiny.cc/gtracingpc

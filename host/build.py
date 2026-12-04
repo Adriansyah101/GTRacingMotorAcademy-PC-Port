@@ -218,10 +218,7 @@ def build_windows(args):
 
 def addon_table(py):
     game = os.path.join(HERE, 'games', 'gtracing')
-    with open(os.path.join(game, 'content_url.h'), encoding='ascii') as f:
-        url = re.search(r'GT_ADDON_PACK_URL\s+"([^"]+)"', f.read())
-    folder = os.path.join(ROOT, 'add-on') if url else os.path.join(ROOT, 'build', 'no-add-on')
-    rc, out = run([py, '-I', os.path.join(ROOT, 'tools', 'make_manifest.py'), folder,
+    rc, out = run([py, '-I', os.path.join(ROOT, 'tools', 'make_manifest.py'), os.path.join(ROOT, 'add-on'),
                    os.path.join(game, 'addon_manifest.gen.h')])
     print(out)
     if rc:

@@ -10,11 +10,15 @@
 #include "net.h"
 #include "p2pnet.h"
 
+#define RIGHT_BUTTON_FINGER 1
+#define TOUCH_MOVED 1
+
 SDL_Window *ui_window;
 static float ui_scale = 1.0f;
 float ui_screen_h = 1024.0f;
 int ui_quit;
 float ui_tilt;
+float ui_drag_dy;
 
 static DWORD main_tid;
 int ui_is_main_thread(void) { return GetCurrentThreadId() == main_tid; }
@@ -944,7 +948,12 @@ void ui_touch_event(int finger, int phase, float lx, float ly)
 {
     if (finger < 0 || finger >= MAX_FINGERS || !app_obj)
         return;
-    static float finger_dx[MAX_FINGERS];
+    static float finger_dx[MAX_FINGERS], drag_last[MAX_FINGERS];
+    if (finger != RIGHT_BUTTON_FINGER) {
+        if (phase == TOUCH_MOVED)
+            ui_drag_dy += ly - drag_last[finger];
+        drag_last[finger] = ly;
+    }
     if (phase == 0 && !fingers[finger]) {
         float ox = lx;
         wide_hud_touch(&lx, ly);

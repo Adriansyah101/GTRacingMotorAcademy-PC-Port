@@ -36,6 +36,7 @@ void gles_load(void);
 void al_init(void);
 void al_stop_all(void);
 extern float ui_tilt;
+extern float ui_drag_dy;
 void ui_gravity(double g[3]);
 
 #endif

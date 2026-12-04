@@ -15,6 +15,7 @@ void steer_frame(void);
 int steer_racing(void);
 int steer_race_waiting(void);
 extern float ui_zoom_wheel;
+extern float ui_list_rows;
 void replay_frame(void);
 const char *menu_top(void);
 int menu_shown(u32 player);

@@ -13,6 +13,9 @@
 #define CH_CXFORM 0x58
 #define CX_ALPHA_MULT 0x18
 #define PAUSE_ICON "HUD.MovingElements.Home"
+#define NO_HUD_OFF 0
+#define NO_HUD_LAST_FRAME 0x7fffffff
+#define NO_HUD_UNREAD (-1)
 
 static const char *const parts[] = {
     "AccelBrake.btnAccel", "AccelBrake.btnBrake", "AccelBrake.btnBrakeLeft", "AccelBrake.btnBrakeRight", "Gears", NULL};
@@ -69,6 +72,16 @@ static void hud_draw_hook(CPU *c)
         hide_parts(pl);
     if (pl)
         wide_hud(pl);
+    static int no_hud_at = NO_HUD_UNREAD;
+    if (no_hud_at == NO_HUD_UNREAD) {
+        const char *v = dev_getenv("GT_TEST_NO_HUD");
+        no_hud_at = v ? rt_parse_int(v, NO_HUD_OFF, NO_HUD_OFF, NO_HUD_LAST_FRAME) : NO_HUD_OFF;
+    }
+    if (no_hud_at != NO_HUD_OFF && (int)eagl_frames() >= no_hud_at && pl) {
+        u32 hud = find(pl, "HUD");
+        if (hud)
+            *(volatile u8 *)GP(hud + CH_VISIBLE) = 0;
+    }
     hud_draw_fn(c);
 }
 

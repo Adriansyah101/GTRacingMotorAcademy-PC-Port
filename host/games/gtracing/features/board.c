@@ -46,6 +46,9 @@
 #define ALIAS_LEN 10
 #define SHOW_LEN 16
 #define TAG_LEN 4
+#define LIST_ROWS 10
+#define RANK_ROWS_ABOVE 4
+#define LIST_ROW_PX 36.0f
 
 typedef struct { char id[12]; int ms, car; char name[NAME_LEN]; char alias[12]; } Entry;
 typedef struct { int used, tun; u32 ip; DWORD seen, next; int sent; } Peer;
@@ -1175,7 +1178,7 @@ static int twin_of(const Entry *rows, int n, int i)
     return 0;
 }
 
-static void draw(u32 pl, int tab)
+static void draw(u32 pl, int tab, int *top, int reset)
 {
     static Entry rows[MAX_ENTRIES];
     EnterCriticalSection(&lock);
@@ -1187,15 +1190,15 @@ static void draw(u32 pl, int tab)
     for (int i = 0; i < n; i++)
         if (!strcmp(rows[i].id, my_id))
             me = i;
-    int first = 0;
-    if (tab == 1 && me >= 0) {
-        first = me - 4;
-        if (first > n - 10)
-            first = n - 10;
-        if (first < 0)
-            first = 0;
-    }
-    for (int r = 1; r <= 10; r++) {
+    int first = *top;
+    if (reset)
+        first = tab == 1 && me >= 0 ? me - RANK_ROWS_ABOVE : 0;
+    if (first > n - LIST_ROWS)
+        first = n - LIST_ROWS;
+    if (first < 0)
+        first = 0;
+    *top = first;
+    for (int r = 1; r <= LIST_ROWS; r++) {
         int i = first + r - 1;
         char num[16] = "", car[96] = "", tm[96] = "", shown[SHOW_LEN + 8], fit[SHOW_LEN + 48];
         const char *name = "";
@@ -1278,14 +1281,26 @@ static void rb_update_hook(CPU *c)
     int entered = now - last_tick > 300;
     last_tick = now;
     frames++;
-    if (entered || tab != last_tab || generation != last_gen || frames % 30 == 0) {
+    static int top;
+    static float drag_left;
+    int reset = entered || tab != last_tab;
+    if (reset)
+        ui_list_rows = 0, ui_drag_dy = 0, drag_left = 0;
+    drag_left += ui_drag_dy;
+    ui_drag_dy = 0;
+    int dragged = (int)(-drag_left / LIST_ROW_PX), rows = (int)ui_list_rows;
+    drag_left += (float)dragged * LIST_ROW_PX;
+    ui_list_rows -= (float)rows;
+    int moved = dragged + rows;
+    top += moved;
+    if (reset || moved || generation != last_gen || frames % 30 == 0) {
         if (entered || frames % 120 == 0) {
             fake_record();
             own_sync();
             cloud_kick(entered);
         }
         last_tab = tab, last_gen = generation;
-        draw(pl, tab);
+        draw(pl, tab, &top, reset);
     }
 }
 

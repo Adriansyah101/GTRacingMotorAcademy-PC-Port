@@ -24,6 +24,7 @@
 #define PART          "addon-pack.zip.part"
 #define AGENT         "gtracing-pc"
 #define ROOT_FOLDER   "add-on/"
+#define SHIPPED_FOLDER "add-on/track/"
 #define TITLE         "GT Racing: Motor Academy"
 #define RETRY_S       (24 * 60 * 60)
 #define SPARE_BYTES   (64ull << 20)
@@ -70,7 +71,8 @@ static int row_read(const row *r, entry *e)
     e->rel = r->rel;
     e->size = r->size;
     e->missing = 0;
-    return r->size && fc_unhex(r->hex, e->sha) && fc_path_ok(r->rel) && !strncmp(r->rel, ROOT_FOLDER, strlen(ROOT_FOLDER));
+    return r->size && fc_unhex(r->hex, e->sha) && fc_path_ok(r->rel) &&
+           !strncmp(r->rel, SHIPPED_FOLDER, strlen(SHIPPED_FOLDER));
 }
 
 static int table_load(table *t, const row *rows)
@@ -304,6 +306,8 @@ int content_selftest(char *why, size_t len)
         {"patch/x.bin", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
         {"add-on/x.bin", 0, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
         {"add-on/x.bin", 3, "ba78"},
+        {"add-on/cars/x.bin", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+        {"add-on/track/../cars/x.bin", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
         {NULL, 0, NULL}};
     static const char *const bad[] = {"", "/a", "a/", "a//b", "../a", "a/../b", "a/./b", "a\\b", "c:a", "a/con", "a/COM1.txt",
                                       "a/b.", "a/b ", "a/\x01", ".a"};

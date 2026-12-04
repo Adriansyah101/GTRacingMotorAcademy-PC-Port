@@ -35,25 +35,25 @@ emulation at run time. Both platforms run the same generated code and the same h
 layer (`host/core/compat_linux.c`).
 
 The port adds PC features, all on by default. Each has a `GT_*` key in `gtracing.ini`; `0` restores the game's own
-behaviour. Current version: **1.0.2**.
+behaviour. Current version: **1.0.3**.
 
 ## Multiplayer
 
 Race other players in real time, 2 to 6 cars on one track. The built-in lobby lists the open rooms and connects the
 players by itself, with nothing else to install. Local and Bluetooth races run over your own network.
 
-The pictures show one race from both players' screens, with four AI drivers filling the other places: the lobby,
-the race as the host and the guest see it, and the finish screens with the race times and the Coins and Cash each
-place earned.
+The pictures show one race on Tsukuba Circuit from both players' screens, with four AI drivers filling the other
+places: the lobby, the race as the host and the guest see it, and the finish screens with the race times and the
+Coins and Cash each place earned.
 
 | | |
 |---|---|
 | ![Multiplayer Showcase](docs/assets/multiplayer-1.webp) | ![Multiplayer Showcase](docs/assets/multiplayer-6.webp) |
 | The lobby: both players and their cars | The results: all six race times |
 | ![Multiplayer Showcase](docs/assets/multiplayer-2.webp) | ![Multiplayer Showcase](docs/assets/multiplayer-3.webp) |
-| The host's view, side by side with an AI car | The guest's view, the host and an AI car ahead |
+| The host's view, chasing an AI car into a corner | The guest's view, at the tyre arch |
 | ![Multiplayer Showcase](docs/assets/multiplayer-4.webp) | ![Multiplayer Showcase](docs/assets/multiplayer-5.webp) |
-| 2nd place: Coins and Cash | 6th place: Coins and Cash |
+| 2nd place: Coins and Cash | 4th place: Coins and Cash |
 
 ### Hosting a match
 
@@ -94,13 +94,14 @@ keep them after you leave the room. `GT_MULTIPLAYER_CASH=0` goes back to the ori
 | Replay zoom with the mouse wheel, replay control from the pad | `GT_REPLAY_ZOOM` `GT_REPLAY_PAD` | on |
 | Local and Bluetooth play over a LAN; Online play peer to peer through the Lobbies page: a room list, 6-character private codes and Slots | `GT_MULTIPLAYER` | on |
 | AI drivers on the free places of an Online race | Create Lobby > Fill with AI\*, `GT_FILL_AI` | on |
-| The Red Bull leaderboard, kept locally and shared through a cloud server | `GT_RED_BULL_BOARD` `GT_CLOUD_BOARD` | on |
+| The Red Bull leaderboard, kept locally and shared through a cloud server; the list scrolls with the mouse wheel, a drag, Page Up / Page Down and Home / End | `GT_RED_BULL_BOARD` `GT_CLOUD_BOARD` | on |
 | Coin-for-cash shop, full prizes for repeated results (3x), car service paid in coins | `GT_COIN_SHOP` `GT_REPEAT_PRIZE` `GT_PRIZE_MULT` `GT_SERVICE_PRICE` | on |
 | Coins and cash for every place of a multiplayer race | `GT_MULTIPLAYER_CASH` | on |
 | Offline Top 10 Cars list | `GT_TOP_CARS` | on |
 | Exit tile on the main menu, Name tile on the multiplayer page | `GT_EXIT_BUTTON`, Name\* | on |
 | Updates: a newer release is offered at the start with its notes, then installed by itself | - | on |
 | Add-on cars and the paid edition's licence tests and audio, loaded from `add-on\` | `GT_ADDONS` | on when the files are there |
+| Tsukuba Circuit, an add-on track made for the port, downloaded at the first start and checked before it is listed | `GT_ADDON_TRACKS` `GT_ADDON_DOWNLOAD` | on |
 
 \* The PC menus (Options > Display, the keys page in Options > Controls, the Exit and Name tiles, the Lobbies page)
 are the game's own menu files with changes. The download holds only the changes: the first start builds the menus
@@ -150,14 +151,16 @@ not been tried there.
    > To check yours: `certutil -hashfile "GTRacingFreemiumHD.app\GTRacingFreemiumHD" SHA1` on Windows,
    > `sha1sum GTRacingFreemiumHD.app/GTRacingFreemiumHD` on Linux.
 
-2. Download `GTRacing-PC-Port-1.0.2-Windows-x86.zip` from
+2. Download `GTRacing-PC-Port-1.0.3-Windows-x86.zip` from
    [**Releases**](https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/latest). Check it with
-   `certutil -hashfile GTRacing-PC-Port-1.0.2-Windows-x86.zip SHA256` against the SHA-256 in
+   `certutil -hashfile GTRacing-PC-Port-1.0.3-Windows-x86.zip SHA256` against the SHA-256 in
    [`PATCHNOTES.md`](PATCHNOTES.md). `SHA256SUMS.txt` in the zip lists each file inside it.
 3. Extract it to `<game_dir>`, any folder you can write to.
 4. Copy the contents of your `GTRacingFreemiumHD.app` into the empty `<game_dir>\GTRacingFreemiumHD.app` folder, so
    that `<game_dir>\GTRacingFreemiumHD.app\GTRacingFreemiumHD` exists.
-5. Start `gtracing.exe`. Keep `SDL3.dll` next to it.
+5. Start `gtracing.exe`. Keep `SDL3.dll` next to it. The first start downloads the Tsukuba Circuit add-on
+   (`GTRacing-Tracks-1.0.3.zip` from the same release) into `add-on\track` and checks each file's size and SHA-256.
+   Without a connection, extract that zip into `<game_dir>` by hand.
 
 ### Linux
 
@@ -172,12 +175,13 @@ not been tried there.
 
    Other distributions: the same libraries in their 32-bit form. Ubuntu 24.04 and older have no SDL3 package. With
    NVIDIA's own driver, install its 32-bit libraries too.
-2. Download `GTRacing-PC-Port-1.0.2-Linux-x86.tar.gz`, check it with `sha256sum` against
-   [`PATCHNOTES.md`](PATCHNOTES.md), and unpack it: `tar -xzf GTRacing-PC-Port-1.0.2-Linux-x86.tar.gz`.
+2. Download `GTRacing-PC-Port-1.0.3-Linux-x86.tar.gz`, check it with `sha256sum` against
+   [`PATCHNOTES.md`](PATCHNOTES.md), and unpack it: `tar -xzf GTRacing-PC-Port-1.0.3-Linux-x86.tar.gz`.
 3. Copy the contents of your `GTRacingFreemiumHD.app` into the empty `GTRacingFreemiumHD.app` folder inside it. File
    and folder names may keep any mix of upper and lower case: the port looks them up without regard to case, as the
    iPad's file system does.
-4. Run `./gtracing` from that folder (`chmod +x gtracing` first if the archive lost its permissions).
+4. Run `./gtracing` from that folder (`chmod +x gtracing` first if the archive lost its permissions). The first start
+   downloads the Tsukuba Circuit add-on into `add-on/track`, as on Windows.
 
 The folder then holds the following (on Linux, `gtracing` in place of `gtracing.exe`, and no `SDL3.dll`):
 
@@ -197,6 +201,7 @@ The folder then holds the following (on Linux, `gtracing` in place of `gtracing.
     ferrari\                 Ferrari 288 GTO
     premium-licences\        the paid edition's three extra licence tests
     premium-audio\           the paid edition's 44 kHz audio
+    track\                   Tsukuba Circuit (downloaded at the first start)
   home\                      made at the first start: your save
   content.state              made at the first start: which built files were already checked
   gtracing.log               written at each start
@@ -205,7 +210,8 @@ The folder then holds the following (on Linux, `gtracing` in place of `gtracing.
 Each empty folder in the archive holds a note, which the game ignores, on what goes in it.
 
 **Add-ons** are built from other editions of the game you own, by the tools in [Add-ons](#add-ons). None is in the
-download, and the game runs without them. Delete or move an add-on's folder to turn it off. A save that holds an
+download, and the game runs without them. The exception is `add-on\track`: Tsukuba Circuit is made for the port
+from the game's own textures and objects, and the first start fetches it. Delete or move an add-on's folder to turn it off. A save that holds an
 add-on car still loads without that add-on; the car is hidden until the folder is back.
 
 ### Updating, backing up and uninstalling
@@ -216,7 +222,7 @@ add-on car still loads without that add-on; the car is hidden until the folder i
   with **Update Now** and **Later**. Update Now downloads it, checks its size and SHA-256, replaces the program's own
   files and starts the game again. `home\`, `gtracing.ini`, `patch\`, `add-on\` and the game's folder are not
   touched. If a file cannot be replaced, the old ones are put back and the game goes on.
-- **Updating from 1.0.x by hand:** extract 1.0.2 to a new folder, put the game in it, then copy `home\`, `gtracing.ini`
+- **Updating from 1.0.x by hand:** extract 1.0.3 to a new folder, put the game in it, then copy `home\`, `gtracing.ini`
   and `add-on\` from the old folder; `patch\` is built again. Saves and settings files have the same format on both platforms, so a
   Windows `home\` also works on Linux.
 - **Uninstalling:** delete the folder. The only files written outside it are the garage's screenshots, in
@@ -290,13 +296,14 @@ These are not in the release file. A line added to it changes them.
 | `GT_SOFT_REFLECTION_TRACKS` | blank | tracks by file name, comma-separated, or `all`; blank = `snowrally,snowrallyalt` (the two Scandinavia tracks) |
 | `GT_MULTIPLAYER` | `1` | Local, Bluetooth and Online multiplayer (`GT_LAN_MULTIPLAYER`, the older name, works too) |
 | `GT_FILL_AI` | `1` | what Fill with AI starts on when a lobby is created; AI drivers take the free places when the host presses Start |
-| `GT_ADDON_DOWNLOAD` | `1` | check the add-on files this version requires and fetch missing or damaged ones (the 1.0.2 release requires none); `0` never |
+| `GT_ADDON_DOWNLOAD` | `1` | check the add-on files this version requires (1.0.3: the five Tsukuba Circuit files in `add-on\track`) and fetch missing or damaged ones; `0` never |
+| `GT_ADDON_TRACKS` | `1` | list the add-on tracks in `add-on\`; a track is listed only when its file is whole, its four packs are there and its track number belongs to no other track; `0` hides them all |
 | `GT_PLAYER_NAME` | blank | the name other players see; set here, it wins over the Name tile (`player_name.txt`) |
 | `GT_LAN_PEERS` | blank | extra addresses Local should reach, comma-separated |
 | `GT_P2P_PORT` | `28200` | the UDP port Online play uses (taken: any free port); the router is asked to open it through UPnP or NAT-PMP |
 | `GT_LOBBY_URL` | `https://gt-rooms.adriansyah101.workers.dev` | the Online room server (blank: this default) |
 | `GT_CLOUD_BOARD` | `1` | share the Red Bull leaderboard through `GT_CLOUD_BOARD_URL`; `0` keeps it offline |
-| `GT_CLOUD_BOARD_URL` | `https://gt-redbull-board.gtracing-pc.workers.dev` | the leaderboard server (blank: this default) |
+| `GT_CLOUD_BOARD_URL` | `https://gt-redbull-board.adriansyah101.workers.dev` | the leaderboard server (blank: this default) |
 | `GT_FPS`, `GT_VSYNC` | `60`, `1` | frame cap (`0`: none); vsync (`0`: off) |
 | `GT_LANG` | `en` | the game's language (e.g. `fr`) |
 | `GT_GPU_PROFILE` | `auto` | `igpu` or `full` skips the GPU detection that `auto` settings follow |
@@ -506,27 +513,33 @@ The commands, and the checks a pull request must pass, are in
 
 ### Release package
 
-- Windows: `python -I tools\package_release.py --version 1.0.2 --zip` makes
-  `build\release\GTRacing-PC-Port-1.0.2-Windows-x86\` and its zip.
-- Linux: `python3 -I tools/package_release.py --platform linux --version 1.0.2 --archive` makes
-  `GTRacing-PC-Port-1.0.2-Linux-x86/` and its `.tar.gz` (`README-linux.txt` as `README.txt`, LF line ends, mode 755,
+- Windows: `python -I tools\package_release.py --version 1.0.3 --zip` makes
+  `build\release\GTRacing-PC-Port-1.0.3-Windows-x86\` and its zip.
+- Linux: `python3 -I tools/package_release.py --platform linux --version 1.0.3 --archive` makes
+  `GTRacing-PC-Port-1.0.3-Linux-x86/` and its `.tar.gz` (`README-linux.txt` as `README.txt`, LF line ends, mode 755,
   no owner names). On Windows it needs `--no-run`, since the stripped program's self-test runs on Linux.
 - `--version` must be `GT_VERSION` in `host/games/gtracing/version.h`: the update check compares it with the release tag.
 - Both strip the release program and check that its loaded sections (and, for the ELF, segments) are unchanged.
 - Both copy only the program, `SDL3.dll` (Windows), `gtracing.ini`, `README.txt` and `IMPORTANT.TXT`, plus the empty
   `GTRacingFreemiumHD.app`, `patch` and `add-on` folders with their notes.
 - Both run the privacy scan and `--selftest` on the stripped program, and check the archive against the folder.
+- Add-on pack: `python -I tools\package_release.py --addon --version 1.0.3` makes
+  `build\release\GTRacing-Tracks-1.0.3.zip` from `add-on\track` only. `--version` must be `GT_ADDON_PACK_VERSION` in
+  `host/games/gtracing/content_url.h`, and the files must match `addon_manifest.gen.h` (size and SHA-256), which
+  `host/build.py` writes from the same folder.
 
 ### Add-ons
 
-Add-ons are folders in `add-on\`, read as if their files were in the game's bundle. Each is built from an edition of
-the game you own; none is part of this repository.
+Add-ons are folders in `add-on\`, read as if their files were in the game's bundle. The car, licence and audio
+add-ons are built from an edition of the game you own; none is part of this repository. The track add-on is built
+from this repository's own track source.
 
 | Tool | Builds |
 |---|---|
 | `tools/hyundai_addon.py` | `add-on\hyundai`: Hyundai Genesis Coupe and i-oniq, from GT Racing: Hyundai Edition (Android OBB) |
 | `tools/android_free_addon.py` | `add-on\dodge`, `add-on\ferrari`: Dodge Charger 2012 and Ferrari 288 GTO, from Android GT Racing Free+ 1.4.3 |
 | `tools/premium_addon.py` | `add-on\premium-licences`, `add-on\premium-audio`: the paid iPad edition's three extra licence tests and its 44 kHz audio |
+| `tools/track_build.py` | `build\track\japan1`, copied to `add-on\track`: Tsukuba Circuit from `tools/tracks/japan1.json` (layout, height, surfaces, walls, props, AI lines, forward and reverse) and the game's own textures and objects; `--selftest` reads and rewrites the 15 built-in tracks |
 
 Run each with `python -I tools\<tool>.py` for its arguments.
 
