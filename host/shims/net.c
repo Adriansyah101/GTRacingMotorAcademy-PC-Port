@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "net.h"
 #include "game_hooks.h"
+#include "p2pnet.h"
 
 #define D_ENETUNREACH 51
 #define D_EAI_NONAME 8
@@ -33,8 +34,8 @@ static void lan_init(void)
 {
     if (lan_state >= 0)
         return;
-    const char *e = getenv("GT_LAN_MULTIPLAYER");
-    int on = !(e && *e == '0');
+    int on = p2p_enabled();
+    const char *e;
     if (on) {
         WSADATA wd;
         if (WSAStartup(MAKEWORD(2, 2), &wd)) {
@@ -239,10 +240,9 @@ static Sock *sk(u32 fd)
     return &socks[fd - SOCK_BASE];
 }
 int net_is_socket(u32 fd) { return sk(fd) != NULL; }
-static volatile int tun_on;
 int net_sockets_open(void)
 {
-    if (tun_on)
+    if (p2p_tunnel_active())
         return 1;
     for (int i = 0; i < SOCK_MAX; i++)
         if (socks[i].used)
@@ -334,78 +334,6 @@ static void sock_bind_test(Sock *s)
         sock_bind_any(s);
 }
 
-#define VIP_BASE 0x0afefe00u
-#define TPEERS 8
-typedef struct { u32 ip; u16 port; int used, fixed; DWORD last_rx, last_tx; } TPeer;
-static TPeer tpeers[TPEERS];
-static SOCKET tun = INVALID_SOCKET;
-static u16 tun_port;
-static CRITICAL_SECTION tun_lock;
-static INIT_ONCE tun_once = INIT_ONCE_STATIC_INIT;
-
-static BOOL CALLBACK tun_init_once(INIT_ONCE *o, void *p, void **ctx)
-{
-    (void)o, (void)p, (void)ctx;
-    InitializeCriticalSection(&tun_lock);
-    return TRUE;
-}
-static void tun_lock_init(void) { InitOnceExecuteOnce(&tun_once, tun_init_once, NULL, NULL); }
-
-static int vip_index(u32 a_be)
-{
-    u32 h = ntohl(a_be);
-    if ((h & 0xffffff00u) != VIP_BASE)
-        return -1;
-    int i = (int)(h & 0xff) - 1;
-    return i >= 0 && i < TPEERS && tpeers[i].used ? i : -1;
-}
-static u32 vip_of(int i) { return htonl(VIP_BASE + (u32)i + 1); }
-
-#define TUN_HDR 12
-static u32 tun_key;
-
-static void tun_raw(int i, int kind, u16 sport, u16 dport, const void *p, u32 n)
-{
-    u8 b[2048];
-    if (n > sizeof b - TUN_HDR)
-        return;
-    memcpy(b, "GTP2", 4);
-    b[4] = (u8)kind;
-    b[5] = (u8)(tun_key >> 16), b[6] = (u8)(tun_key >> 8), b[7] = (u8)tun_key;
-    b[8] = (u8)(sport >> 8), b[9] = (u8)sport, b[10] = (u8)(dport >> 8), b[11] = (u8)dport;
-    if (n)
-        memcpy(b + TUN_HDR, p, n);
-    struct sockaddr_in w = {0};
-    w.sin_family = AF_INET;
-    w.sin_addr.s_addr = tpeers[i].ip;
-    w.sin_port = tpeers[i].port;
-    sendto(tun, (const char *)b, (int)(n + TUN_HDR), 0, (struct sockaddr *)&w, sizeof w);
-    tpeers[i].last_tx = GetTickCount();
-}
-
-static int tpeer_find(u32 ip, u16 port)
-{
-    for (int i = 0; i < TPEERS; i++)
-        if (tpeers[i].used && tpeers[i].ip == ip && tpeers[i].port == port)
-            return i;
-    return -1;
-}
-static int tpeer_add(u32 ip, u16 port, int fixed)
-{
-    int i = tpeer_find(ip, port);
-    if (i >= 0)
-        return i;
-    for (i = 0; i < TPEERS; i++)
-        if (!tpeers[i].used) {
-            tpeers[i] = (TPeer){ip, port, 1, fixed, GetTickCount(), 0};
-            char a[16];
-            inet_ntop(AF_INET, &ip, a, sizeof a);
-            rt_log("[p2p] player %s:%u is 10.254.254.%d to the game\n", a, ntohs(port), i + 1);
-            return i;
-        }
-    return -1;
-}
-
 static void sock_queue(u16 dport, u32 from_ip, u16 from_port, const u8 *p, u32 n)
 {
     AcquireSRWLockExclusive(&socks_lock);
@@ -429,141 +357,35 @@ static void sock_queue(u16 dport, u32 from_ip, u16 from_port, const u8 *p, u32 n
     ReleaseSRWLockExclusive(&socks_lock);
 }
 
-void net_p2p_board(int i, const void *p, u32 n)
-{
-    if (!tun_on || i < 0 || i >= TPEERS)
-        return;
-    EnterCriticalSection(&tun_lock);
-    if (tpeers[i].used)
-        tun_raw(i, 3, 0, 0, p, n);
-    LeaveCriticalSection(&tun_lock);
-}
+void net_p2p_board(int i, const void *p, u32 n) { p2p_send_board(i, p, (int)n); }
 
 static void tun_poll(void)
 {
     board_poll();
-    if (!tun_on)
+    if (!p2p_tunnel_active())
         return;
     p2p_poll();
-    EnterCriticalSection(&tun_lock);
-    u8 b[2048];
-    for (;;) {
-        struct sockaddr_in w;
-        int wl = sizeof w;
-        int n = recvfrom(tun, (char *)b, sizeof b, 0, (struct sockaddr *)&w, &wl);
-        if (n < 0)
-            break;
-        if (n < TUN_HDR || memcmp(b, "GTP2", 4))
-            continue;
-        if (((u32)b[5] << 16 | (u32)b[6] << 8 | b[7]) != tun_key) {
-            static DWORD said;
-            if (GetTickCount() - said > 10000) {
-                said = GetTickCount();
-                rt_log("[p2p] a packet with another room code's key: ignored (an old code, or not our game)\n");
-            }
-            continue;
-        }
-        int i = tpeer_find(w.sin_addr.s_addr, w.sin_port);
-        if (i < 0)
-            i = tpeer_add(w.sin_addr.s_addr, w.sin_port, 0);
-        if (i < 0)
-            continue;
-        tpeers[i].last_rx = GetTickCount();
-        if (b[4] == 2) {
-            sock_queue((u16)(b[10] << 8 | b[11]), vip_of(i), (u16)(b[8] << 8 | b[9]), b + TUN_HDR,
-                       (u32)n - TUN_HDR);
-            board_peer_tun(i);
-        } else if (b[4] == 3) {
-            board_rx_tun(i, b + TUN_HDR, (u32)n - TUN_HDR);
+    u8 b[4096];
+    p2p_rx rx;
+    int n;
+    while ((n = p2p_pop_any(&rx, b, sizeof b)) >= 0) {
+        if (rx.kind == P2P_RX_DATA) {
+            sock_queue(ntohs(rx.dport_be), rx.src_be, ntohs(rx.sport_be), b, (u32)n);
+            board_peer_tun(rx.peer);
+        } else {
+            board_rx_tun(rx.peer, b, (u32)n);
         }
     }
-    DWORD now = GetTickCount();
-    for (int i = 0; i < TPEERS; i++) {
-        if (!tpeers[i].used)
-            continue;
-        if (!tpeers[i].fixed && now - tpeers[i].last_rx > 30000) {
-            rt_log("[p2p] player 10.254.254.%d: silent for 30 s, dropped\n", i + 1);
-            tpeers[i].used = 0;
-            continue;
-        }
-        if (now - tpeers[i].last_tx >= 1000)
-            tun_raw(i, 1, 0, 0, NULL, 0);
-    }
-    LeaveCriticalSection(&tun_lock);
-}
-
-u16 net_p2p_open(u16 port)
-{
-    if (!net_lan_on())
-        return 0;
-    tun_lock_init();
-    EnterCriticalSection(&tun_lock);
-    if (tun != INVALID_SOCKET && (!port || port == tun_port)) {
-        LeaveCriticalSection(&tun_lock);
-        tun_on = 1;
-        return tun_port;
-    }
-    if (tun != INVALID_SOCKET)
-        closesocket(tun);
-    tun = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    struct sockaddr_in w = {0};
-    w.sin_family = AF_INET;
-    w.sin_addr.s_addr = test_ip;
-    w.sin_port = htons(port);
-    if (bind(tun, (struct sockaddr *)&w, sizeof w)) {
-        w.sin_port = 0;
-        bind(tun, (struct sockaddr *)&w, sizeof w);
-    }
-    BOOL no = FALSE;
-    DWORD got;
-    WSAIoctl(tun, _WSAIOW(IOC_VENDOR, 12), &no, sizeof no, NULL, 0, &got, NULL, NULL);
-    u_long nb = 1;
-    ioctlsocket(tun, FIONBIO, &nb);
-    int wl = sizeof w;
-    getsockname(tun, (struct sockaddr *)&w, &wl);
-    tun_port = ntohs(w.sin_port);
-    tun_on = 1;
-    LeaveCriticalSection(&tun_lock);
-    rt_log("[p2p] tunnel on UDP %u\n", tun_port);
-    return tun_port;
-}
-void net_p2p_reset(void)
-{
-    tun_lock_init();
-    EnterCriticalSection(&tun_lock);
-    memset(tpeers, 0, sizeof tpeers);
-    LeaveCriticalSection(&tun_lock);
-}
-void net_p2p_stop(void)
-{
-    net_p2p_reset();
-    tun_on = 0;
-}
-void net_p2p_set_key(u32 key) { tun_key = key & 0xffffff; }
-void net_p2p_add_peer(u32 ip_be, u16 port_be)
-{
-    tun_lock_init();
-    EnterCriticalSection(&tun_lock);
-    int i = tpeer_add(ip_be, port_be, 1);
-    if (i >= 0)
-        tun_raw(i, 1, 0, 0, NULL, 0);
-    LeaveCriticalSection(&tun_lock);
 }
 
 static int tun_send(Sock *s, u32 dst, u16 dport_be, const void *p, u32 n, int broadcast)
 {
-    if (!tun_on || s->type != 2)
+    if (!p2p_tunnel_active() || s->type != 2)
         return 0;
     sock_bind_any(s);
-    EnterCriticalSection(&tun_lock);
-    int sent = 0, i = broadcast ? -1 : vip_index(dst);
-    for (int k = 0; k < TPEERS; k++)
-        if (tpeers[k].used && (broadcast || k == i)) {
-            tun_raw(k, 2, s->lport, ntohs(dport_be), p, n);
-            sent = 1;
-        }
-    LeaveCriticalSection(&tun_lock);
-    return sent;
+    if (broadcast)
+        return p2p_send(0xffffffffu, htons(s->lport), dport_be, p, (int)n) >= 0 && p2p_peer_count() > 0;
+    return p2p_send(dst, htons(s->lport), dport_be, p, (int)n) >= 0;
 }
 
 static int sock_pop(Sock *s, u32 p, u32 n, u32 a, u32 al)
@@ -795,8 +617,8 @@ u32 h_sendto(u32 fd, u32 p, u32 n, u32 f, u32 a, u32 al)
             return n;
         return r < 0 ? werr() : n;
     }
-    if (vip_index(w.sin_addr.s_addr) >= 0)
-        return tun_send(s, w.sin_addr.s_addr, w.sin_port, GP(p), n, 0) ? n : fail();
+    if (p2p_is_virtual(w.sin_addr.s_addr))
+        return p2p_vip_up(w.sin_addr.s_addr) && tun_send(s, w.sin_addr.s_addr, w.sin_port, GP(p), n, 0) ? n : fail();
     if (!net_addr_allowed(w.sin_addr.s_addr))
         return fail();
     if (s->type == 2 && !net_own_addr(w.sin_addr.s_addr))

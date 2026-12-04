@@ -286,13 +286,16 @@ u8 *gt_read_file(const char *g, u32 *len)
 int gt_write_file(const char *g, const void *data, u32 n)
 {
     char p[MAX_PATH * 2];
+    gt_write_begin();
     FILE *f = fopen(gt_host_path(g, p, sizeof p), "wb");
     if (!f) {
+        gt_write_end();
         rt_log("[ns] cannot write %s (%s)\n", g, p);
         return 0;
     }
     int ok = fwrite(data, 1, n, f) == n;
-    fclose(f);
+    ok &= !fclose(f);
+    gt_write_end();
     return ok;
 }
 
@@ -674,7 +677,7 @@ typedef struct { u32 isa; u32 values, registered, dirty; } Defaults;
 static id defaults_obj;
 static char defaults_path[1024];
 
-static void defaults_save(void)
+void ns_defaults_save(void)
 {
     if (defaults_obj && DF(defaults_obj)->dirty) {
         plist_write_file(defaults_path, DF(defaults_obj)->values);
@@ -706,7 +709,7 @@ static id defaults(void)
         ns_dict_set(DF(defaults_obj)->registered, ns_string("AppleLanguages"), langs);
         objc_release(langs);
         ns_dict_set(DF(defaults_obj)->registered, ns_string("AppleLocale"), ns_string("en_US"));
-        atexit(defaults_save);
+        atexit(ns_defaults_save);
     }
     return defaults_obj;
 }
@@ -767,7 +770,7 @@ static void ud_register(CPU *c) { msg1(DF(defaults())->registered, "addEntriesFr
 static void ud_sync(CPU *c)
 {
     defaults();
-    defaults_save();
+    ns_defaults_save();
     ret_i(c, 1);
 }
 static void ud_dictRep(CPU *c)

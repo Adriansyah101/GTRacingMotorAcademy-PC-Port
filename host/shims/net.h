@@ -9,6 +9,7 @@ int net_addr_allowed(u32 addr_be);
 int net_own_addr(u32 addr_be);
 void net_p2p_board(int i, const void *p, u32 n);
 int net_is_socket(u32 fd);
+u32 h_socket(u32 dom, u32 type, u32 proto);
 u32 net_close(u32 fd);
 u32 net_fcntl(u32 fd, u32 cmd, u32 arg);
 u32 net_ioctl(u32 fd, u32 req, u32 argp);

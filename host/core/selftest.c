@@ -455,6 +455,13 @@ static void cloud_board_checks(void)
 
 
 
+static void content_checks(void)
+{
+    char why[200] = "";
+    CHECK(content_selftest(why, sizeof why), "content files: %s", why);
+    CHECK(update_selftest(why, sizeof why), "update: %s", why);
+}
+
 static void cheat_checks(void)
 {
     char why[200] = "";
@@ -638,6 +645,7 @@ int gt_selftest(void)
     missing_cars_checks();
     pass6_checks();
     cloud_board_checks();
+    content_checks();
     cheat_checks();
     utf16_checks();
     unwind_checks();

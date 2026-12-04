@@ -25,7 +25,7 @@ static int in_list(const u32 *l, size_t n, u32 a)
     return 0;
 }
 
-static int factor(void)
+int prize_factor(void)
 {
     static int f = 0;
     if (!f) {
@@ -42,12 +42,12 @@ static int factor(void)
 
 static void scale(CPU *c, int hit, const char *what)
 {
-    if (!hit || factor() == 1)
+    if (!hit || prize_factor() == 1)
         return;
     s32 n = (s32)c->r[1];
     if (n <= 0)
         return;
-    s64 m = (s64)n * factor();
+    s64 m = (s64)n * prize_factor();
     if (m > 0x7fffffff)
         m = 0x7fffffff;
     c->r[1] = (u32)(s32)m;

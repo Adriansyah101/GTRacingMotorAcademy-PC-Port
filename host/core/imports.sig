@@ -94,19 +94,19 @@ puts                    i  i
 putchar                 i  i
 perror                  v  i
 fopen                   i  ii
-fclose                  i  i      =fclose
-fread                   i  iiii   =fread
+fclose                  i  i
+fread                   i  iiii
 fwrite                  i  iiii
 fseek                   i  iii
-ftell                   i  i      =ftell
-rewind                  v  i      =rewind
-feof                    i  i      =feof
-ferror                  i  i      =ferror
-fflush                  i  i      =fflush
-fgets                   i  iii    =fgets
+ftell                   i  i
+rewind                  v  i
+feof                    i  i
+ferror                  i  i
+fflush                  i  i
+fgets                   i  iii
 fputc                   i  ii
 fputs                   i  ii
-fileno                  i  i      =_fileno
+fileno                  i  i
 setvbuf                 i  iiii
 remove                  i  i
 

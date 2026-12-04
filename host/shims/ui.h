@@ -17,8 +17,11 @@ extern SDL_Window *ui_window;
 extern int ui_quit;
 
 void ui_init(void);
+void quit_guard_install(void);
 void cg_init(void);
 int ui_is_main_thread(void);
+int gt_loads_running(void);
+int gt_loads_started(void);
 int ui_background_fps(void);
 int ui_minimized(void);
 void ui_view_to_screen(id view, GtAffine *m);

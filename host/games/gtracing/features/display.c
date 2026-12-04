@@ -2,10 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "compat.h"
-#ifndef _WIN32
-#include <spawn.h>
-extern char **environ;
-#endif
 
 #include "features.h"
 #include "game.h"
@@ -253,9 +249,8 @@ void display_menu_layout(u32 pl)
 
 static void restart(void)
 {
-    char exe[MAX_PATH], cwd[MAX_PATH], pid[16];
+    char exe[MAX_PATH];
     GetModuleFileNameA(NULL, exe, sizeof exe);
-    GetCurrentDirectoryA(sizeof cwd, cwd);
     gt_ini_forget_env();
     _putenv_s("GT_RESOLUTION", res_sel >= 0 ? res_opts[res_sel].value : res_custom);
     _putenv_s("GT_WIDE", wide_sel >= 0 ? wide_opts[wide_sel].value : wide_custom);
@@ -267,44 +262,8 @@ static void restart(void)
     static const char *const scripted[] = {"GT_TAPS", "GT_KEYNAV", "GT_PADNAV", "GT_PEDALS", "GT_PAUSE", NULL};
     for (int i = 0; GT_DEV && scripted[i]; i++)
         _putenv_s(scripted[i], "");
-    snprintf(pid, sizeof pid, "%lu", GetCurrentProcessId());
-    _putenv_s("GT_WAIT_PID", pid);
-#ifdef _WIN32
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    char *cmd = _strdup(GetCommandLineA());
-    if (CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        rt_log("[display] restart: new run %lu, this one ends\n", pi.dwProcessId);
+    if (relaunch_game(exe))
         ui_quit = 1;
-    } else
-        rt_log("[display] restart: CreateProcess failed (%lu)\n", GetLastError());
-    free(cmd);
-#else
-    static char line[8192];
-    char *argv[64];
-    int argc = 0;
-    FILE *f = fopen("/proc/self/cmdline", "rb");
-    size_t n = f ? fread(line, 1, sizeof line - 1, f) : 0;
-    if (f)
-        fclose(f);
-    line[n] = 0;
-    for (size_t i = 0; i < n && argc < 63; i += strlen(line + i) + 1)
-        argv[argc++] = line + i;
-    argv[argc] = NULL;
-    pid_t child;
-    int e = argc ? posix_spawn(&child, exe, NULL, NULL, argv, environ) : ENOENT;
-    if (!e) {
-        rt_log("[display] restart: new run %d, this one ends\n", (int)child);
-        ui_quit = 1;
-    } else
-        rt_log("[display] restart: posix_spawn failed (%d)\n", e);
-    (void)cwd;
-#endif
-    _putenv_s("GT_WAIT_PID", "");
 }
 
 void display_menu_click(u32 pl, const char *ps)

@@ -50,7 +50,7 @@ def public_forms():
     if len(owner) < 3:
         return []
     return ['%s/%s' % (owner, REPO), '[%s](https://github.com/%s)' % (owner, owner),
-            'Copyright (c) 2026 %s' % owner]
+            'Copyright (c) 2026 %s' % owner, 'https://gt-rooms.%s.workers.dev' % owner]
 
 
 def private_words():

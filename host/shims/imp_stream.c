@@ -28,7 +28,7 @@ typedef struct {
     char *buf;
     u32 len, cap, gpos, ppos;
     u32 mode;
-    int is_file;
+    int is_file, writes;
 } Stream;
 
 void gt_string_make(u32 out, const char *s, u32 n);
@@ -78,13 +78,20 @@ static void construct(u32 obj, u32 mode, int is_file)
     ((u8 *)GP(ios))[I_FILL] = ' ';
     ((u8 *)GP(ios))[I_FILL + 1] = 1;
 }
+static void file_close(Stream *s)
+{
+    fclose(s->f);
+    s->f = NULL;
+    if (s->writes)
+        gt_write_end();
+}
 static void destruct(u32 obj)
 {
     Stream *s = st_of(obj);
     if (!s)
         return;
     if (s->f)
-        fclose(s->f);
+        file_close(s);
     free(s->buf);
     free(s);
     wr32(top_of(obj) + 12, 0);
@@ -162,12 +169,17 @@ static void put_int(u32 p, int64_t v, int is_signed)
     put_field(p, t, (u32)strlen(t));
 }
 
-static FILE *open_file(const char *guest, u32 mode)
+static FILE *open_file(Stream *s, const char *guest, u32 mode)
 {
     char host[1024];
     const char *m = (mode & M_APP) ? "ab" : (mode & M_IN) && (mode & M_OUT) ? ((mode & M_TRUNC) ? "w+b" : "r+b")
                   : (mode & M_OUT) ? "wb" : "rb";
+    s->writes = strcmp(m, "rb") != 0;
+    if (s->writes)
+        gt_write_begin();
     FILE *f = fopen(gt_host_path(guest, host, sizeof host), m);
+    if (!f && s->writes)
+        gt_write_end();
     if (rt_trace)
         rt_log("[stream] open %s (%s): %s\n", guest, m, f ? "ok" : "failed");
     return f;
@@ -177,7 +189,7 @@ u32 h_ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode(u32 self,
 {
     construct(self, mode | M_IN, 1);
     Stream *s = st_of(self);
-    s->f = open_file(GP(path), mode | M_IN);
+    s->f = open_file(s, GP(path), mode | M_IN);
     if (!s->f)
         set_state(self, S_FAIL);
     return self;
@@ -187,8 +199,7 @@ void h_ZNSt14basic_ifstreamIcSt11char_traitsIcEE5closeEv(u32 self)
 {
     Stream *s = st_of(self);
     if (s && s->f) {
-        fclose(s->f);
-        s->f = NULL;
+        file_close(s);
     } else {
         set_state(self, S_FAIL);
     }
@@ -203,7 +214,7 @@ void h_ZNSt13basic_fstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode(u32 se
         return;
     }
     s->mode = mode;
-    s->f = open_file(GP(path), mode);
+    s->f = open_file(s, GP(path), mode);
     if (s->f) {
         wr32(ios_of(self) + I_STATE, 0);
         if (mode & M_ATE)

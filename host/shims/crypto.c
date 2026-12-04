@@ -122,7 +122,6 @@ static void sha1_final(Sha1 *h, u8 *out)
             out[4 * i + j] = (u8)(h->s[i] >> (24 - 8 * j));
 }
 
-typedef struct { u32 s[8]; u64 n; u8 buf[64]; } Sha256;
 static void sha256_block(Sha256 *h, const u8 *p)
 {
     static const u32 K[64] = {
@@ -150,44 +149,53 @@ static void sha256_block(Sha256 *h, const u8 *p)
     }
     h->s[0] += a, h->s[1] += b, h->s[2] += c, h->s[3] += d, h->s[4] += e, h->s[5] += f, h->s[6] += g, h->s[7] += k;
 }
-static void sha256_init(Sha256 *h)
+void crypto_sha256_init(Sha256 *h)
 {
     static const u32 iv[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                               0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     memcpy(h->s, iv, sizeof iv);
     h->n = 0;
 }
-static void sha256_update(Sha256 *h, const u8 *p, u32 len)
+void crypto_sha256_update(Sha256 *h, const void *data, size_t len)
 {
-    while (len--) {
-        h->buf[h->n++ & 63] = *p++;
-        if (!(h->n & 63))
-            sha256_block(h, h->buf);
+    const u8 *p = data;
+    while (len) {
+        size_t at = (size_t)(h->n & 63), n = 64 - at < len ? 64 - at : len;
+        if (n == 64) {
+            sha256_block(h, p);
+        } else {
+            memcpy(h->buf + at, p, n);
+            if (at + n == 64)
+                sha256_block(h, h->buf);
+        }
+        h->n += n;
+        p += n;
+        len -= n;
     }
 }
-static void sha256_final(Sha256 *h, u8 *out)
+void crypto_sha256_final(Sha256 *h, u8 out[CRYPTO_SHA256_LEN])
 {
     u64 bits = h->n * 8;
     u8 pad = 0x80;
-    sha256_update(h, &pad, 1);
+    crypto_sha256_update(h, &pad, 1);
     pad = 0;
     while ((h->n & 63) != 56)
-        sha256_update(h, &pad, 1);
+        crypto_sha256_update(h, &pad, 1);
     for (int i = 7; i >= 0; i--) {
         u8 b = (u8)(bits >> (8 * i));
-        sha256_update(h, &b, 1);
+        crypto_sha256_update(h, &b, 1);
     }
     for (int i = 0; i < 8; i++)
         for (int j = 0; j < 4; j++)
             out[4 * i + j] = (u8)(h->s[i] >> (24 - 8 * j));
 }
 
-void crypto_sha256(const void *data, size_t n, u8 out[32])
+void crypto_sha256(const void *data, size_t n, u8 out[CRYPTO_SHA256_LEN])
 {
     Sha256 h;
-    sha256_init(&h);
-    sha256_update(&h, data, (u32)n);
-    sha256_final(&h, out);
+    crypto_sha256_init(&h);
+    crypto_sha256_update(&h, data, (u32)n);
+    crypto_sha256_final(&h, out);
 }
 
 u32 h_CC_MD5(u32 data, u32 len, u32 md)
@@ -212,9 +220,9 @@ u32 h_CC_SHA1_Final(u32 md, u32 ctx) { sha1_final(GP(ctx), GP(md)); return 1; }
 u32 h_CC_SHA256(u32 data, u32 len, u32 md)
 {
     Sha256 h;
-    sha256_init(&h);
-    sha256_update(&h, GP(data), len);
-    sha256_final(&h, GP(md));
+    crypto_sha256_init(&h);
+    crypto_sha256_update(&h, GP(data), len);
+    crypto_sha256_final(&h, GP(md));
     return md;
 }
 
@@ -239,10 +247,10 @@ static int hash_once(u32 alg, const u8 *p, u32 n, const u8 *p2, u32 n2, u8 *out)
     }
     case 2: {
         Sha256 h;
-        sha256_init(&h);
-        sha256_update(&h, p, n);
-        sha256_update(&h, p2, n2);
-        sha256_final(&h, out);
+        crypto_sha256_init(&h);
+        crypto_sha256_update(&h, p, n);
+        crypto_sha256_update(&h, p2, n2);
+        crypto_sha256_final(&h, out);
         return 32;
     }
     }

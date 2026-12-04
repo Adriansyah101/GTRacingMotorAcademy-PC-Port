@@ -16,6 +16,10 @@ MSYS = r'C:\msys64\mingw32\bin'
 GCC = os.path.join(MSYS, 'gcc.exe')
 LOW_DELTA = '0x8bf000u'
 SDL = os.path.join(HERE, 'third_party', 'SDL3')
+MINIZ = os.path.join(HERE, 'third_party', 'miniz')
+MINIZ_FLAGS = ['-DMINIZ_NO_STDIO', '-DMINIZ_NO_TIME', '-DMINIZ_NO_DEFLATE_APIS',
+               '-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES']
+MINIZ_SRC = os.path.join(MINIZ, 'miniz.c')
 SRC_DIRS = [os.path.join(HERE, *d.split('/')) for d in
             ('core', 'shims', 'shims/gl', 'games/gtracing', 'games/gtracing/features', 'games/gtracing/render')]
 CORE = SRC_DIRS[0]
@@ -39,7 +43,7 @@ GCC_FLAGS = ['-O2', '-g', '-c', '-std=gnu11', '-m32', '-msse2', '-mfpmath=sse', 
              '-fwrapv', '-Wall', '-Wextra', '-D__USE_MINGW_ANSI_STDIO=1',
              PREFIX_MAP, '-DARM_LOW_DELTA=' + LOW_DELTA] + [
              '-I', os.path.join(ROOT, 'runtime'), '-I', os.path.join(OUT, 'gen'),
-             '-I', os.path.join(SDL, 'include')]
+             '-I', os.path.join(SDL, 'include'), '-I', MINIZ] + MINIZ_FLAGS
 
 
 def sources(pattern, linux=False):
@@ -68,6 +72,10 @@ def msys_env():
     env = dict(os.environ)
     env['PATH'] = MSYS + os.pathsep + env['PATH']
     return env
+
+
+def own_flags(src):
+    return ['-Wno-type-limits'] if src == MINIZ_SRC else []
 
 
 def newer(src, obj, deps=()):
@@ -103,15 +111,19 @@ def build_windows(args):
         print(out)
         if rc:
             sys.exit(rc)
+    addon_table(py)
+    patch_swfs(py, os.path.join(OUT, 'patch'))
+    delta_src = patch_delta(py, os.path.join(OUT, 'patch'))
     objhost = os.path.join(OUT, 'obj_release' if release else 'obj')
     os.makedirs(objhost, exist_ok=True)
     env = msys_env()
     headers = sources('*.h') + [os.path.join(ROOT, 'runtime', 'arm_rt.h')]
     jobs = []
-    for src in sources('*.c') + [os.path.join(OUT, 'gen', 'bridges.c')]:
+    c_srcs = sources('*.c') + [os.path.join(OUT, 'gen', 'bridges.c'), delta_src, MINIZ_SRC]
+    for src in c_srcs:
         obj = os.path.join(objhost, os.path.basename(src)[:-2] + '.o')
         if newer(src, obj, headers):
-            jobs.append(([GCC] + GCC_FLAGS + includes_for(src) + [dev_flag, src, '-o', obj], env, src))
+            jobs.append(([GCC] + GCC_FLAGS + includes_for(src) + own_flags(src) + [dev_flag, src, '-o', obj], env, src))
     for src in sources('*.S'):
         obj = os.path.join(objhost, os.path.basename(src)[:-2] + '.o')
         if newer(src, obj, headers):
@@ -121,8 +133,8 @@ def build_windows(args):
         obj = os.path.join(objhost, name + '.o')
         if newer(src, obj, headers):
             jobs.append((['clang'] + CLANG_FLAGS + [src, '-o', obj], None, src))
-    made = {os.path.basename(s)[:-2] + '.o' for s in sources('*.c') + sources('*.S')}
-    made |= {'bridges.o', 'rt_jump.o', 'rt_selftest.o', 'app_res.o'}
+    made = {os.path.basename(s)[:-2] + '.o' for s in c_srcs + sources('*.S')}
+    made |= {'rt_jump.o', 'rt_selftest.o', 'app_res.o'}
     for obj in glob.glob(os.path.join(objhost, '*.o')):
         if os.path.basename(obj) not in made:
             os.remove(obj)
@@ -178,7 +190,8 @@ def build_windows(args):
             '-Wl,--wrap=F_2659b0', '-Wl,--wrap=F_26a634', '-Wl,--wrap=F_26a980', '-Wl,--wrap=F_265920',
             '-Wl,--wrap=F_517608', '-Wl,--wrap=F_515980', '-Wl,--wrap=F_4eb4ac', '-Wl,--wrap=F_500b58',
             '-Wl,--wrap=F_4ca684',
-            '-Wl,--wrap=F_1bb6c0',
+            '-Wl,--wrap=F_1bb6c0', '-Wl,--wrap=F_2195b8', '-Wl,--wrap=F_170bbc',
+            '-Wl,--wrap=F_3a2640', '-Wl,--wrap=F_3a4294', '-Wl,--wrap=F_3a4c54',
             '-Wl,--wrap=F_12bc00',
             '-Wl,--wrap=F_212170', '-Wl,--wrap=F_376e68',
             '-Wl,--wrap=F_2b5fe8', '-Wl,--wrap=F_2b689c', '-Wl,--wrap=F_2b7e78', '-Wl,--wrap=F_270ac0',
@@ -198,10 +211,35 @@ def build_windows(args):
     dll = os.path.join(SDL, 'bin', 'SDL3.dll')
     if newer(dll, os.path.join(variant, 'SDL3.dll')):
         shutil.copy2(dll, variant)
-    patch_swfs(py, os.path.join(OUT, 'patch'))
     print('built %s (%s build, %.1f MB) in %.1f s' % (os.path.relpath(exe, ROOT), 'release' if release else 'development',
                                                        os.path.getsize(exe) / 1e6, time.time() - t0))
 
+
+
+def addon_table(py):
+    game = os.path.join(HERE, 'games', 'gtracing')
+    with open(os.path.join(game, 'content_url.h'), encoding='ascii') as f:
+        url = re.search(r'GT_ADDON_PACK_URL\s+"([^"]+)"', f.read())
+    folder = os.path.join(ROOT, 'add-on') if url else os.path.join(ROOT, 'build', 'no-add-on')
+    rc, out = run([py, '-I', os.path.join(ROOT, 'tools', 'make_manifest.py'), folder,
+                   os.path.join(game, 'addon_manifest.gen.h')])
+    print(out)
+    if rc:
+        sys.exit(rc)
+
+
+def patch_delta(py, patch_dir):
+    tool = os.path.join(ROOT, 'tools', 'make_patch_delta.py')
+    out = os.path.join(OUT, 'gen', 'patchdelta.c')
+    stamp = os.path.join(patch_dir + '_delta.txt')
+    files = sorted(glob.glob(os.path.join(patch_dir, '*.FAK')))
+    if not os.path.exists(out) or not os.path.exists(stamp) or any(newer(f, stamp, [tool]) for f in files) or             os.path.getmtime(out) > os.path.getmtime(stamp):
+        rc, text = run([py, '-I', tool, os.path.join(ROOT, 'GTRacingFreemiumHD.app'), patch_dir, out])
+        print(text)
+        if rc:
+            sys.exit(rc)
+        open(stamp, 'w').write(text)
+    return out
 
 
 def patch_swfs(py, out_dir):
@@ -210,6 +248,8 @@ def patch_swfs(py, out_dir):
     name_patcher = os.path.join(ROOT, 'tools', 'swfpatch_name.py')
     display_patcher = os.path.join(ROOT, 'tools', 'swfpatch_display.py')
     cashnew_patcher = os.path.join(ROOT, 'tools', 'swfpatch_cashnew.py')
+    lobbies_patcher = os.path.join(ROOT, 'tools', 'swfpatch_lobbies.py')
+    lobby_icons = os.path.join(ROOT, 'tools', 'swfpatch_lobby_icons.py')
     for name in ('MZlN_MiNH_XiZEKXiiMlHM.FAK', 'MZlN_MiNH_XiZELBKXiiMlHM.FAK', 'MZlN_MiNH_XiZEKXiiMlHM_EdAXiF.FAK',
                  'LHBMiNHFKXiiMlHM.FAK', 'LHBMiNHFLBKXiiMlHM.FAK', 'LHBMiNHFKXiiMlHM_EdAXiF.FAK'):
         swf = os.path.join(ROOT, 'GTRacingFreemiumHD.app', name)
@@ -217,7 +257,7 @@ def patch_swfs(py, out_dir):
         with_exit = name in ('MZlN_MiNH_XiZEKXiiMlHM.FAK', 'MZlN_MiNH_XiZELBKXiiMlHM.FAK')
         with_display = not name.endswith('_EdAXiF.FAK')
         with_cashnew = name.startswith('MZlN_MiNH_')
-        if os.path.exists(swf) and newer(swf, patched, [patcher] + ([exit_patcher, name_patcher] if with_exit else []) +
+        if os.path.exists(swf) and newer(swf, patched, [patcher] + ([exit_patcher, name_patcher, lobbies_patcher, lobby_icons] if with_exit else []) +
                                          ([display_patcher] if with_display else []) +
                                          ([cashnew_patcher] if with_cashnew else [])):
             os.makedirs(os.path.dirname(patched), exist_ok=True)
@@ -231,6 +271,10 @@ def patch_swfs(py, out_dir):
                 if rc:
                     sys.exit(rc)
                 rc, out = run([py, '-I', name_patcher, patched, patched])
+                print(out)
+                if rc:
+                    sys.exit(rc)
+                rc, out = run([py, '-I', lobbies_patcher, patched, patched])
                 print(out)
                 if rc:
                     sys.exit(rc)
@@ -251,7 +295,7 @@ LINUX_FLAGS = ['-O2', '-g', '-c', '-std=gnu11', '-m32', '-msse2', '-mfpmath=sse'
                '--param=min-pagesize=0', '-fno-delete-null-pointer-checks', '-fno-strict-aliasing', '-fwrapv',
                '-Wall', '-Wextra', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
                PREFIX_MAP, '-DARM_LOW_DELTA=' + LOW_DELTA, '-iquote', os.path.join(ROOT, 'runtime'),
-               '-iquote', os.path.join(OUT, 'gen')]
+               '-iquote', os.path.join(OUT, 'gen'), '-iquote', MINIZ] + MINIZ_FLAGS
 LINUX_GEN_FLAGS = ['-m32', '-msse2', '-mfpmath=sse', '-malign-double', '-fno-pie', '--param=min-pagesize=0',
                    '-fno-delete-null-pointer-checks', '-O2', '-c', '-fno-strict-aliasing', '-ffp-contract=off',
                    '-fwrapv', '-DARM_LOW_DELTA=' + LOW_DELTA, '-iquote', os.path.join(ROOT, 'runtime'), PREFIX_MAP]
@@ -290,16 +334,19 @@ def build_linux(args):
         print(out)
         if rc:
             sys.exit(rc)
+    addon_table(py)
+    patch_swfs(py, os.path.join(LINUX_OUT, 'patch'))
+    delta_src = patch_delta(py, os.path.join(LINUX_OUT, 'patch'))
     objhost = os.path.join(LINUX_OUT, 'obj_release' if release else 'obj')
     os.makedirs(objhost, exist_ok=True)
     headers = sources('*.h') + [os.path.join(ROOT, 'runtime', 'arm_rt.h')]
-    c_srcs = sources('*.c', linux=True) + [os.path.join(OUT, 'gen', 'bridges.c')]
+    c_srcs = sources('*.c', linux=True) + [os.path.join(OUT, 'gen', 'bridges.c'), delta_src, MINIZ_SRC]
     s_srcs = sources('*.S', linux=True)
     jobs = []
     for src in c_srcs:
         obj = os.path.join(objhost, os.path.basename(src)[:-2] + '.o')
         if newer(src, obj, headers):
-            jobs.append(([cc] + LINUX_FLAGS + quote_includes(src) + [dev_flag, src, '-o', obj], None, src))
+            jobs.append(([cc] + LINUX_FLAGS + quote_includes(src) + own_flags(src) + [dev_flag, src, '-o', obj], None, src))
     for src in s_srcs:
         obj = os.path.join(objhost, os.path.basename(src)[:-2] + '.o')
         if newer(src, obj, headers):
@@ -339,7 +386,6 @@ def build_linux(args):
     if rc:
         print('link failed')
         sys.exit(1)
-    patch_swfs(py, os.path.join(LINUX_OUT, 'patch'))
     print('built %s (%s build, %.1f MB) in %.1f s' % (os.path.relpath(exe, ROOT), 'release' if release else 'development',
                                                        os.path.getsize(exe) / 1e6, time.time() - t0))
 

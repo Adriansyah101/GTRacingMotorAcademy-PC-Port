@@ -4,7 +4,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from swfpatch_controls import Swf, tag, tags  # noqa: E402
+from swfpatch_controls import BR, Swf, tag, tags  # noqa: E402
 from swfpatch_exit import (bitmap_shape, build_place2, lossless2, parse_place2, png,  # noqa: E402
                            sd_round_rect, cover, blur)
 
@@ -22,88 +22,63 @@ def first_place(s, sid, depth):
     raise SystemExit('no depth %d in sprite %d' % (depth, sid))
 
 
-def shape_fill(s, sid):
-    from swfpatch_controls import BR
+def shape_box(s, sid):
     for c, b, _ in s.top:
         if c in (2, 22, 32) and struct.unpack_from('<H', b)[0] == sid:
             r = BR(b, 2)
             n = r.u(5)
-            box = [r.sg(n) for _ in range(4)]
-            k = r.end()
-            if b[k] < 1 or b[k + 1] not in (0x40, 0x41, 0x42, 0x43):
-                raise SystemExit('shape %d: not a bitmap fill' % sid)
-            bid = struct.unpack_from('<H', b, k + 2)[0]
-            from swfpatch_exit import read_matrix
-            m, _ = read_matrix(b, k + 4)
-            return box, bid, m
+            return [r.sg(n) for _ in range(4)]
     raise SystemExit('no shape %d' % sid)
 
 
-def atlas(s, bid):
-    for c, b, _ in s.top:
-        if c == 200 and struct.unpack_from('<H', b)[0] == bid:
-            p = b.index(b'pvr\0') + 4
-            hs, h, w, mips, flags = struct.unpack_from('<5I', b, p)
-            kind = flags & 0xff
-            lw = struct.unpack_from('<H', b, 2)[0]
-            f = w / float(lw) if lw else 1.0
-            if kind in (0x12, 0x10):
-                return w, h, (b, p + hs, 4 if kind == 0x12 else 2), f
-            raise SystemExit('texture %d: pixel type 0x%x, not RGBA 8888 / 4444' % (bid, kind))
-    raise SystemExit('no texture %d' % bid)
+SLAB = ((86, 103), (291, 103), (298, 111), (285, 194), (272, 208), (3, 208), (3, 203))
+SLAB_TOP, SLAB_BOTTOM = 103.0, 208.0
+SLAB_LIP = 6.0
+BACK = 103.0
+STAND_X = 167.0
+W, H = 300, 212
 
 
-def resample(src, w, h, f):
-    nw, nh = int(round(w * f)), int(round(h * f))
-    out = bytearray(nw * nh * 4)
-    for y in range(nh):
-        sy = min(max((y + 0.5) / f - 0.5, 0), h - 1)
-        y0 = int(sy)
-        y1, fy = min(y0 + 1, h - 1), sy - int(sy)
-        for x in range(nw):
-            sx = min(max((x + 0.5) / f - 0.5, 0), w - 1)
-            x0 = int(sx)
-            x1, fx = min(x0 + 1, w - 1), sx - int(sx)
-            acc, a = [0.0, 0.0, 0.0], 0.0
-            for xx, yy, wt in ((x0, y0, (1 - fx) * (1 - fy)), (x1, y0, fx * (1 - fy)), (x0, y1, (1 - fx) * fy),
-                               (x1, y1, fx * fy)):
-                o = (yy * w + xx) * 4
-                pa = src[o + 3] * wt
-                a += pa
-                for k in range(3):
-                    acc[k] += src[o + k] * pa
-            o = (y * nw + x) * 4
-            out[o:o + 4] = bytes([int(acc[k] / a + 0.5) if a else 0 for k in range(3)] + [int(a + 0.5)])
-    return bytes(out), nw, nh
+def sd_convex(x, y, pts):
+    d = -1e9
+    for k, (x0, y0) in enumerate(pts):
+        x1, y1 = pts[(k + 1) % len(pts)]
+        dx, dy = x1 - x0, y1 - y0
+        d = max(d, ((x - x0) * dy - (y - y0) * dx) / math.hypot(dx, dy))
+    return d
 
 
-def picture(src, w, h):
-    px = [list(src[k:k + 4]) for k in range(0, len(src), 4)]
+def smooth(a, b, v):
+    t = min(max((v - a) / (b - a), 0.0), 1.0)
+    return t * t * (3 - 2 * t)
 
-    def at(x, y):
-        return px[y * w + x]
 
-    top = [next((y for y in range(h) if at(x, y)[3] > 128), h) for x in range(w)]
-    sides = [x for x in range(w) if top[x] < h]
-    xl, xr = sides[0], sides[-1]
-    back = sorted(top[x] for x in range(xl, xr + 1))[len(range(xl, xr + 1)) // 2]
-    tall = [x for x in range(xl, xr + 1) if top[x] < back - 3]
-    ax0, ax1 = tall[0] - 14, tall[-1] + 14
-    ay1 = back + 62
-    out = [p[:] for p in px]
+def slab_colour(x, y, d):
+    v = (y - SLAB_TOP) / (SLAB_BOTTOM - SLAB_TOP)
+    slant = x + 0.62 * (y - SLAB_TOP)
+    u = smooth(90, 320, slant)
+    c = [10 + 16 * u, 34 + 92 * u, 92 + 138 * u]
+    shade = 0.78 * smooth(190, 150, slant) * smooth(0.05, 0.45, v)
+    band = 0.40 * smooth(214, 222, slant) * smooth(262, 254, slant)
+    c = [k * (1 - max(shade, band)) for k in c]
+    haze = 0.30 * smooth(0.40, 0.0, v) * smooth(200, 120, slant)
+    c = [k + (150 - k) * haze for k in c]
+    lip = smooth(SLAB_BOTTOM - SLAB_LIP - 1, SLAB_BOTTOM - SLAB_LIP + 1, y)
+    c = [k * (1 - lip) + n * lip for k, n in zip(c, (4, 14, 120))]
+    edge = smooth(-2.2, -0.6, d)
+    return [k + (n - k) * 0.55 * edge for k, n in zip(c, (120, 170, 235))]
+
+
+def picture():
+    w, h = W, H
+    out = []
     for y in range(h):
-        for x in range(max(ax0, 0), min(ax1, w - 1) + 1):
-            if y < back:
-                out[y * w + x] = [0, 0, 0, 0]
-            elif y <= ay1:
-                l, r = at(ax0 - 1, y), at(ax1 + 1, y)
-                f = (x - ax0 + 1) / (ax1 - ax0 + 2)
-                c = [l[k] * (1 - f) + r[k] * f for k in range(4)]
-                if y > ay1 - 8:
-                    g = (y - (ay1 - 8)) / 8
-                    c = [c[k] * (1 - g) + at(x, y)[k] * g for k in range(4)]
-                out[y * w + x] = c
-    cx = (ax0 + ax1) / 2
+        for x in range(w):
+            d = sd_convex(x + 0.5, y + 0.5, SLAB)
+            a = cover(d, 1.0)
+            out.append(slab_colour(x + 0.5, y + 0.5, d) + [255 * a] if a > 0 else [0, 0, 0, 0])
+    back = BACK
+    cx = STAND_X
     sw, sh_ = 170.0, 112.0
     sy0 = back - 92
     bez = (cx, sy0 + sh_ / 2, sw / 2, sh_ / 2)
@@ -178,33 +153,11 @@ def main():
     cc, _ = s.child(aom, 'btnCustomSupport')
     ctl, _ = s.child(aom, 'btnControls')
     cc_tile, ctl_tile = first_place(s, cc, 1), first_place(s, ctl, 1)
-    box, bid, fm = shape_fill(s, cc_tile['char'])
-    aw, ah, tex, tf = atlas(s, bid)
-    sc = fm[0] / 65536.0
-    bx0 = int(math.floor((box[0] - fm[4]) / sc))
-    by0 = int(math.floor((box[2] - fm[5]) / sc))
-    bx1 = int(math.ceil((box[1] - fm[4]) / sc))
-    by1 = int(math.ceil((box[3] - fm[5]) / sc))
-    w, h = bx1 - bx0, by1 - by0
-    x0, y0 = int(round(fm[4] + bx0 * sc)), int(round(fm[5] + by0 * sc))
-    rx0, ry0 = int(math.floor(bx0 * tf)), int(math.floor(by0 * tf))
-    rw, rh = int(math.ceil(bx1 * tf)) - rx0, int(math.ceil(by1 * tf)) - ry0
-    tb, to, bpp = tex
-    crop = bytearray()
-    for y in range(ry0, ry0 + rh):
-        o = to + (y * aw + rx0) * bpp
-        if bpp == 4:
-            crop += tb[o:o + rw * 4]
-        else:
-            for k in range(rw):
-                v = tb[o + 2 * k] | tb[o + 2 * k + 1] << 8
-                crop += bytes((((v >> 12) & 15) * 17, ((v >> 8) & 15) * 17, ((v >> 4) & 15) * 17, (v & 15) * 17))
-    crop = bytes(crop)
-    if abs(tf - 1) > 0.01 or abs(sc - PX) > 0.01:
-        crop, rw, rh = resample(crop, rw, rh, PX / (sc * tf))
-        sc = PX
-        w, h = rw, rh
-    rgba = picture(crop, w, h)
+    box = shape_box(s, cc_tile['char'])
+    sc = PX
+    x0 = int(round((box[0] + box[1]) / 2 - W * sc / 2))
+    y0 = int(round((box[2] + box[3]) / 2 - H * sc / 2))
+    w, h, rgba = W, H, picture()
     if '--png' in sys.argv:
         png(sys.argv[sys.argv.index('--png') + 1], w, h, rgba)
 

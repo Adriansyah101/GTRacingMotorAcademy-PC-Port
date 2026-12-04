@@ -2,9 +2,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <winhttp.h>
 #else
-#include <dlfcn.h>
 #include "compat_net.h"
 #endif
 #include <stdio.h>
@@ -14,6 +12,7 @@
 #include "crypto.h"
 #include "features.h"
 #include "game.h"
+#include "http.h"
 #include "net.h"
 #include "ns.h"
 
@@ -497,14 +496,7 @@ void board_poll(void)
 #define CLOUD_TIMEOUT 4000
 #define CLOUD_REPLY_MAX (256 * 1024)
 
-#ifdef _WIN32
-#define HTTP_LIB "WinHTTP"
-typedef struct { wchar_t host[256], base[512]; INTERNET_PORT port; int secure; } CloudUrl;
-#else
-#define HTTP_LIB "curl"
-typedef void *HINTERNET;
 typedef struct { char base[512]; int secure; } CloudUrl;
-#endif
 typedef struct { int get, post_ms; char body[256]; } CloudJob;
 
 static int cl_on;
@@ -518,134 +510,18 @@ static int cl_sent_ms, cl_refused_ms, cl_state_loaded;
 static volatile LONG cl_said;
 static DWORD cl_err;
 
-#ifdef _WIN32
-static int cloud_crack(const char *u, CloudUrl *o)
-{
-    wchar_t w[768];
-    memset(o, 0, sizeof *o);
-    if (!u || !*u || !MultiByteToWideChar(CP_UTF8, 0, u, -1, w, 768))
-        return 0;
-    URL_COMPONENTS c;
-    memset(&c, 0, sizeof c);
-    c.dwStructSize = sizeof c;
-    c.dwSchemeLength = c.dwHostNameLength = c.dwUrlPathLength = c.dwExtraInfoLength = (DWORD)-1;
-    c.dwUserNameLength = c.dwPasswordLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(w, 0, 0, &c) || !c.dwHostNameLength || c.dwHostNameLength >= 256 || c.dwUserNameLength ||
-        c.dwPasswordLength || c.dwExtraInfoLength || c.dwUrlPathLength >= 500)
-        return 0;
-    wcsncpy(o->host, c.lpszHostName, c.dwHostNameLength);
-    o->host[c.dwHostNameLength] = 0;
-    int here = !wcscmp(o->host, L"127.0.0.1") || !_wcsicmp(o->host, L"localhost") || !wcscmp(o->host, L"::1") ||
-               !wcscmp(o->host, L"[::1]");
-    if (c.nScheme == INTERNET_SCHEME_HTTPS)
-        o->secure = 1;
-    else if (c.nScheme != INTERNET_SCHEME_HTTP || !here)
-        return 0;
-    o->port = c.nPort;
-    size_t n = c.dwUrlPathLength;
-    if (n)
-        wcsncpy(o->base, c.lpszUrlPath, n);
-    o->base[n] = 0;
-    while (n && o->base[n - 1] == L'/')
-        o->base[--n] = 0;
-    return 1;
-}
-#else
 static int cloud_crack(const char *u, CloudUrl *o)
 {
     memset(o, 0, sizeof *o);
-    if (!u || !*u || strlen(u) >= 500)
+    if (!u || !*u || strlen(u) >= sizeof o->base || strpbrk(u, "?#") || !http_url_ok(u))
         return 0;
-    const char *h;
-    if (!strncasecmp(u, "https://", 8))
-        o->secure = 1, h = u + 8;
-    else if (!strncasecmp(u, "http://", 7))
-        h = u + 7;
-    else
-        return 0;
-    size_t hl = strcspn(h, "/?#");
-    if (!hl || hl >= 256 || memchr(h, '@', hl) || strpbrk(h + hl, "?#"))
-        return 0;
-    char host[256];
-    memcpy(host, h, hl);
-    host[hl] = 0;
-    char *end = host[0] == '[' ? strchr(host, ']') : strchr(host, ':');
-    if (host[0] == '[' && end)
-        end[1] = 0;
-    else if (end)
-        *end = 0;
-    int here = !strcmp(host, "127.0.0.1") || !strcasecmp(host, "localhost") || !strcmp(host, "[::1]");
-    if (!o->secure && !here)
-        return 0;
+    o->secure = !_strnicmp(u, "https://", 8);
     size_t n = strlen(u);
     memcpy(o->base, u, n + 1);
     while (n && o->base[n - 1] == '/')
         o->base[--n] = 0;
     return 1;
 }
-
-#define CURLOPT_WRITEDATA 10001
-#define CURLOPT_URL 10002
-#define CURLOPT_POSTFIELDS 10015
-#define CURLOPT_USERAGENT 10018
-#define CURLOPT_HTTPHEADER 10023
-#define CURLOPT_WRITEFUNCTION 20011
-#define CURLOPT_SSLVERSION 32
-#define CURLOPT_FOLLOWLOCATION 52
-#define CURLOPT_POSTFIELDSIZE 60
-#define CURLOPT_NOSIGNAL 99
-#define CURLOPT_TIMEOUT_MS 155
-#define CURLOPT_CONNECTTIMEOUT_MS 156
-#define CURL_SSLVERSION_TLSv1_2 6
-#define CURLINFO_RESPONSE_CODE 0x200002
-#define CURL_GLOBAL_DEFAULT 3
-static struct {
-    int (*global_init)(long);
-    void *(*easy_init)(void);
-    int (*easy_setopt)(void *, int, ...);
-    int (*easy_perform)(void *);
-    int (*easy_getinfo)(void *, int, ...);
-    void (*easy_cleanup)(void *);
-    void (*easy_reset)(void *);
-    void *(*slist_append)(void *, const char *);
-    void (*slist_free_all)(void *);
-} curl;
-
-static int curl_load(void)
-{
-    void *so = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
-    if (!so)
-        so = dlopen("libcurl-gnutls.so.4", RTLD_NOW | RTLD_LOCAL);
-    if (!so)
-        return 0;
-    *(void **)&curl.global_init = dlsym(so, "curl_global_init");
-    *(void **)&curl.easy_init = dlsym(so, "curl_easy_init");
-    *(void **)&curl.easy_setopt = dlsym(so, "curl_easy_setopt");
-    *(void **)&curl.easy_perform = dlsym(so, "curl_easy_perform");
-    *(void **)&curl.easy_getinfo = dlsym(so, "curl_easy_getinfo");
-    *(void **)&curl.easy_cleanup = dlsym(so, "curl_easy_cleanup");
-    *(void **)&curl.easy_reset = dlsym(so, "curl_easy_reset");
-    *(void **)&curl.slist_append = dlsym(so, "curl_slist_append");
-    *(void **)&curl.slist_free_all = dlsym(so, "curl_slist_free_all");
-    if (!curl.global_init || !curl.easy_init || !curl.easy_setopt || !curl.easy_perform || !curl.easy_getinfo ||
-        !curl.easy_cleanup || !curl.easy_reset || !curl.slist_append || !curl.slist_free_all ||
-        curl.global_init(CURL_GLOBAL_DEFAULT)) {
-        dlclose(so);
-        return 0;
-    }
-    return 1;
-}
-
-typedef struct { char *buf; size_t n; } CurlReply;
-static size_t curl_take(char *p, size_t size, size_t n, void *arg)
-{
-    CurlReply *r = arg;
-    size_t k = size * n, room = CLOUD_REPLY_MAX - r->n;
-    memcpy(r->buf + r->n, p, k < room ? k : room);
-    r->n += k < room ? k : room;
-    return size * n;
-}
-#endif
 
 static const char *js_ws(const char *p)
 {
@@ -935,8 +811,8 @@ static int cloud_failed(int status)
             rt_log("[board] cloud: the server is out of its quota (HTTP %d): the board stays this PC's and the "
                    "friends', next try in 10 min\n", status);
         else if (status == -1)
-            rt_log("[board] cloud: no answer (offline, or the server is down; " HTTP_LIB " %lu): the board stays this "
-                   "PC's and the friends', next try in a minute\n", cl_err);
+            rt_log("[board] cloud: no answer (offline, or the server is down; %s %lu): the board stays this "
+                   "PC's and the friends', next try in a minute\n", http_lib(), (unsigned long)cl_err);
         else if (status == -2)
             rt_log("[board] cloud: the server's answer is not a leaderboard: the board stays local\n");
         else
@@ -946,115 +822,31 @@ static int cloud_failed(int status)
     return quota ? CLOUD_QUOTA_WAIT : CLOUD_RETRY;
 }
 
-#ifdef _WIN32
-static int cloud_http(HINTERNET ses, const wchar_t *verb, const char *path, const char *body, char **reply)
-{
-    wchar_t wp[600];
-    int status = -1;
-    size_t bl = wcslen(cl_url.base);
-    *reply = NULL;
-    wcscpy(wp, cl_url.base);
-    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wp + bl, (int)(600 - bl)))
-        return -1;
-    HINTERNET con = WinHttpConnect(ses, cl_url.host, cl_url.port, 0), req = NULL;
-    if (con)
-        req = WinHttpOpenRequest(con, verb, wp, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                 cl_url.secure ? WINHTTP_FLAG_SECURE : 0);
-    if (req) {
-        DWORD off = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
-        WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off);
-        DWORD n = body ? (DWORD)strlen(body) : 0;
-        if (WinHttpSendRequest(req, body ? L"Content-Type: application/json\r\n" : WINHTTP_NO_ADDITIONAL_HEADERS,
-                               body ? (DWORD)-1 : 0, body ? (LPVOID)(ULONG_PTR)body : WINHTTP_NO_REQUEST_DATA, n, n,
-                               0) &&
-            WinHttpReceiveResponse(req, NULL)) {
-            DWORD code = 0, sz = sizeof code, got = 0, r;
-            if (WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX))
-                status = (int)code;
-            char *buf = malloc(CLOUD_REPLY_MAX + 1);
-            if (buf) {
-                while (got < CLOUD_REPLY_MAX && WinHttpReadData(req, buf + got, CLOUD_REPLY_MAX - got, &r) && r)
-                    got += r;
-                buf[got] = 0;
-                *reply = buf;
-            }
-        }
-    }
-    if (status < 0)
-        cl_err = GetLastError();
-    if (req)
-        WinHttpCloseHandle(req);
-    if (con)
-        WinHttpCloseHandle(con);
-    return status;
-}
-#else
-static int cloud_http(HINTERNET ses, const wchar_t *verb, const char *path, const char *body, char **reply)
+static int cloud_http(const char *method, const char *path, const char *body, char **reply)
 {
     char url[1024];
     *reply = NULL;
     if (snprintf(url, sizeof url, "%s%s", cl_url.base, path) >= (int)sizeof url)
-        return -1;
-    CurlReply r = {malloc(CLOUD_REPLY_MAX + 1), 0};
-    if (!r.buf)
-        return -1;
-    curl.easy_reset(ses);
-    curl.easy_setopt(ses, CURLOPT_URL, url);
-    curl.easy_setopt(ses, CURLOPT_USERAGENT, "GTRacingPC-board/1");
-    curl.easy_setopt(ses, CURLOPT_NOSIGNAL, 1L);
-    curl.easy_setopt(ses, CURLOPT_FOLLOWLOCATION, 0L);
-    curl.easy_setopt(ses, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
-    curl.easy_setopt(ses, CURLOPT_CONNECTTIMEOUT_MS, (long)CLOUD_TIMEOUT);
-    curl.easy_setopt(ses, CURLOPT_TIMEOUT_MS, (long)CLOUD_TIMEOUT * 2);
-    curl.easy_setopt(ses, CURLOPT_WRITEFUNCTION, curl_take);
-    curl.easy_setopt(ses, CURLOPT_WRITEDATA, &r);
-    void *hdr = NULL;
-    if (verb[0] == L'P') {
-        hdr = curl.slist_append(NULL, "Content-Type: application/json");
-        curl.easy_setopt(ses, CURLOPT_HTTPHEADER, hdr);
-        curl.easy_setopt(ses, CURLOPT_POSTFIELDS, body ? body : "");
-        curl.easy_setopt(ses, CURLOPT_POSTFIELDSIZE, (long)(body ? strlen(body) : 0));
-    }
-    int status = -1, rc = curl.easy_perform(ses);
-    long code = 0;
-    if (!rc && !curl.easy_getinfo(ses, CURLINFO_RESPONSE_CODE, &code) && code > 0)
-        status = (int)code;
-    else
-        cl_err = (DWORD)rc;
-    if (hdr)
-        curl.slist_free_all(hdr);
-    r.buf[r.n] = 0;
-    *reply = r.buf;
+        return HTTP_FAILED;
+    http_body b;
+    memset(&b, 0, sizeof b);
+    b.max = CLOUD_REPLY_MAX + 1;
+    http_options o = {"GTRacingPC-board/1", NULL, CLOUD_TIMEOUT, CLOUD_TIMEOUT * 2, 0};
+    int status = http_do(method, url, body, &b, &o);
+    if (status < 0)
+        cl_err = (DWORD)b.err;
+    *reply = b.buf ? b.buf : calloc(1, 1);
     return status;
 }
-#endif
 
 static DWORD WINAPI cloud_thread(void *arg)
 {
     CloudJob *j = arg;
     static Entry rows[MAX_ENTRIES];
-#ifdef _WIN32
-    const wchar_t *agent = L"GTRacingPC-board/1";
-    HINTERNET ses = WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!ses)
-        ses = WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (ses) {
-        WinHttpSetTimeouts(ses, CLOUD_TIMEOUT, CLOUD_TIMEOUT, CLOUD_TIMEOUT, CLOUD_TIMEOUT);
-        DWORD tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-        if (!WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof tls)) {
-            tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-            WinHttpSetOption(ses, WINHTTP_OPTION_SECURE_PROTOCOLS, &tls, sizeof tls);
-        }
-    }
-#else
-    HINTERNET ses = curl.easy_init();
-#endif
     int wait = 0;
     char *reply = NULL;
     if (j->post_ms) {
-        int st = ses ? cloud_http(ses, L"POST", "/submit", j->body, &reply) : -1;
+        int st = cloud_http("POST", "/submit", j->body, &reply);
         if (st == 200) {
             EnterCriticalSection(&lock);
             cloud_state_load();
@@ -1077,7 +869,7 @@ static DWORD WINAPI cloud_thread(void *arg)
         reply = NULL;
     }
     if (j->get && !wait) {
-        int st = ses ? cloud_http(ses, L"GET", "/board", NULL, &reply) : -1;
+        int st = cloud_http("GET", "/board", NULL, &reply);
         int n = st == 200 && reply ? cloud_parse(reply, rows, MAX_ENTRIES) : -1;
         if (n >= 0) {
             int changed = cloud_merge(rows, n);
@@ -1087,13 +879,6 @@ static DWORD WINAPI cloud_thread(void *arg)
             wait = cloud_failed(st == 200 ? -2 : st);
         free(reply);
     }
-#ifdef _WIN32
-    if (ses)
-        WinHttpCloseHandle(ses);
-#else
-    if (ses)
-        curl.easy_cleanup(ses);
-#endif
     if (wait) {
         cl_wait_until = GetTickCount() + (DWORD)wait;
         InterlockedExchange(&cl_waiting, 1);
@@ -1155,10 +940,8 @@ static void cloud_init(void)
         rt_log("[board] cloud: no server (GT_CLOUD_BOARD_URL is empty): this PC's and the friends' board only\n");
     else if (!cloud_crack(u, &cl_url))
         rt_log("[board] cloud: GT_CLOUD_BOARD_URL is not an https:// address (plain http only to this PC): off\n");
-#ifndef _WIN32
-    else if (!curl_load())
+    else if (!http_load())
         rt_log("[board] cloud: no 32-bit libcurl (libcurl.so.4): this PC's and the friends' board only\n");
-#endif
     else {
         cl_on = 1;
         rt_log("[board] cloud: on (%s; the address is not logged)\n", cl_url.secure ? "https" : "http to this PC");
@@ -1596,19 +1379,12 @@ int board_selftest(char *why, size_t len)
     BT(!strcmp(buf, "{\"player_id\":\"0123abcd\",\"name\":\"A\\\"b\\\\c\",\"car\":411,\"time_ms\":77736}"), "body %s", buf);
 
     CloudUrl u;
-#ifdef _WIN32
-    BT(cloud_crack("https://board.example.dev/", &u) && u.secure && u.port == 443 && !wcscmp(u.host, L"board.example.dev") &&
-       !u.base[0], "https URL");
-    BT(cloud_crack("https://x.example.dev:8443/api/", &u) && u.port == 8443 && !wcscmp(u.base, L"/api"), "URL with a path");
-    BT(cloud_crack("http://127.0.0.1:8787", &u) && !u.secure && u.port == 8787, "http to this PC");
-#else
     BT(cloud_crack("https://board.example.dev/", &u) && u.secure && !strcmp(u.base, "https://board.example.dev"),
        "https URL");
     BT(cloud_crack("https://x.example.dev:8443/api/", &u) && !strcmp(u.base, "https://x.example.dev:8443/api"),
        "URL with a path");
     BT(cloud_crack("http://127.0.0.1:8787", &u) && !u.secure && cloud_crack("http://[::1]:8787/", &u),
        "http to this PC");
-#endif
     BT(!cloud_crack("http://board.example.dev", &u) && !cloud_crack("ftp://x.dev", &u) && !cloud_crack("", &u) &&
        !cloud_crack("https://u:p@x.dev", &u) && !cloud_crack("https://x.dev/?k=1", &u), "a URL not refused");
 

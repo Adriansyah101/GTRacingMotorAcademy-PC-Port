@@ -28,7 +28,12 @@ void board_rx_tun(int i, const u8 *p, u32 n);
 void p2p_poll(void);
 void p2p_bound(u16 port);
 
+void content_boot(const char *app_dir, const char *exe_dir);
+void update_boot(const char *exe_dir, int restarted);
+
 int board_selftest(char *why, size_t len);
+int content_selftest(char *why, size_t len);
+int update_selftest(char *why, size_t len);
 int cheat_selftest(char *why, size_t len);
 void gt_missing_cars_order(const u32 *place, int nh, int nvis, int *out);
 

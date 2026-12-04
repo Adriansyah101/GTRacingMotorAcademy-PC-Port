@@ -1,4 +1,4 @@
-GT Racing: Motor Academy HD - PC port 1.0.1 (Windows, x86)
+GT Racing: Motor Academy HD - PC port 1.0.2 (Windows, x86)
 ==========================================================
 
 A static recompilation of the iPad game (free edition, version 1.3.4b) that runs on Windows.
@@ -13,15 +13,15 @@ Setting up
    GTRacingFreemiumHD.app folder here (its note, PUT THE GAME HERE.txt, says what goes in).
 2. Start gtracing.exe.
 
-Updating from 1.0.0: unpack this zip to a new folder, put the game in it as above, then copy home\, gtracing.ini,
-patch\ and add-on\ over from the 1.0.0 folder.  Saves and settings are unchanged.
+Updating from 1.0.x: unpack this zip to a new folder, put the game in it as above, then copy home\, gtracing.ini
+and add-on\ over from the old folder.  Saves and settings are unchanged.
 
 The folder then looks like this:
     gtracing.exe
     SDL3.dll
     gtracing.ini
     GTRacingFreemiumHD.app\      (your copy of the game; empty in the zip)
-    patch\                       (optional: the PC menus, see below; empty in the zip)
+    patch\                       (the PC menus, built at the first start)
     add-on\                      (optional: extra content, see below; empty in the zip)
     home\                        (made at the first start: your save)
     IMPORTANT.TXT                (the link to the notes and downloads)
@@ -29,15 +29,16 @@ The folder then looks like this:
 Each empty folder holds a short note on what goes in it.  The game never reads the notes.
 
 
-Optional folders: patch\ and add-on\
-------------------------------------
+The folders patch\ and add-on\
+-------------------------------
 Two folders next to gtracing.exe add to the game.  The game runs without them.
-    patch\       the PC menus: Options > Display, the keys page in Options > Controls, and the Exit and Name
-                 tiles
+    patch\       the PC menus: Options > Display, the keys page in Options > Controls, the Lobbies page and the
+                 Exit and Name tiles.  The first start builds them from your copy of the game.  To see the
+                 game's own menus, add GT_PC_CONTROLS=0 to gtracing.ini.
     add-on\      extra content, one folder per add-on: more cars (Dodge, Ferrari, Hyundai), the paid edition's
                  extra licence tests and its 44 kHz audio
 
-The notes and downloads for both are at:
+More notes are at:
     http://tiny.cc/gtracingpc
 
 An add-on is turned off by deleting (or moving out) its folder in add-on\.  A save that holds an add-on car still
@@ -67,8 +68,14 @@ and your public internet address.  Each is written as a tag (%USERPROFILE%, %EXE
 blanked out, so both files are safe to send with a bug report.  To write no log at all, add GT_LOG=0 to
 gtracing.ini.
 
-The game connects to the internet only for two things.  Multiplayer (Local, Bluetooth and Online with room
-codes) talks to the other players' PCs, and to your own router to open a port.  And the Red Bull leaderboard
+At each start the game asks GitHub for the latest release of this port.  If it is newer, a window shows its
+notes with Update Now and Later.  Update Now installs it and starts the game again; your save, settings,
+patch\, add-on\ and game folder stay as they are.  Nothing but the port's version number is sent.
+
+Otherwise the game connects to the internet for two things.  Multiplayer (Local, Bluetooth and Online) talks to the
+other players' PCs and to your own router to open a port; Online also tells the room server your player name,
+the room size and your PC's address and port, so that other players can reach you, and asks two public STUN
+servers for your public address.  And the Red Bull leaderboard
 asks its server for the best times when you open that page (at most once a minute) and sends it your best
 lap: the time, the name you go by and a random player number the game made; never your Windows user name, your
 PC's name or your folders.  To keep the leaderboard offline (this PC and the friends you race in multiplayer

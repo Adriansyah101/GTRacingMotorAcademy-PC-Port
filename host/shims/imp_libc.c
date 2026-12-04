@@ -18,6 +18,8 @@
 #include "abi.h"
 #include "rt.h"
 #include "net.h"
+#include "ns.h"
+#include "p2pnet.h"
 #include "game_hooks.h"
 
 #define S(a) ((const char *)GP(a))
@@ -39,11 +41,14 @@ static u32 darwin_errno(int e)
 static void gt_set_errno(int host_errno) { rt_thread()->errno_cell = darwin_errno(host_errno); }
 u32 h_error(CPU *c) { return GA(&((RtThread *)c->rt)->errno_cell); }
 
+#define EXIT_WRITE_WAIT_MS 2000
+
 void h_exit(CPU *c, u32 code)
 {
     (void)c;
     rt_log("[exit] the game exits with code %u\n", code);
-    fflush(NULL);
+    p2p_shutdown();
+    gt_writes_finish(EXIT_WRITE_WAIT_MS);
     ExitProcess(code);
 }
 
@@ -71,8 +76,15 @@ u32 h_getuid(void) { return 501; }
 u32 h_getpwuid(u32 uid) { (void)uid; return 0; }
 u32 h_gethostname(u32 buf, u32 n)
 {
-    if (n)
-        snprintf(W(buf), n, "iPad");
+    if (!n)
+        return 0;
+    const char *e = getenv("GT_PLAYER_NAME");
+    char name[17];
+    size_t k = 0;
+    for (; e && e[k] && k < sizeof name - 1; k++)
+        name[k] = (unsigned char)e[k] >= 0x20 && (unsigned char)e[k] < 0x7f ? e[k] : '_';
+    name[k] = 0;
+    snprintf(W(buf), n, "%s", k ? name : "iPad");
     return 0;
 }
 u32 h_signal(u32 sig, u32 fn) { (void)sig; (void)fn; return 0; }
@@ -197,6 +209,84 @@ void h_qsort(CPU *c, u32 base, u32 n, u32 size, u32 cmp)
 
 #define VA(p) ((va_list)(void *)(p))
 
+#define STREAMS 4096
+#define CLOSING_PARK_MS 3000
+static struct { FILE *f; u32 writes, pad[2]; } streams[STREAMS];
+static CRITICAL_SECTION stream_lock;
+static u32 stream_next;
+
+static void __attribute__((constructor)) stream_init(void) { InitializeCriticalSection(&stream_lock); }
+
+static volatile LONG writes_open;
+static volatile DWORD write_closer;
+
+void gt_write_end(void) { InterlockedDecrement(&writes_open); }
+
+void gt_write_begin(void)
+{
+    InterlockedIncrement(&writes_open);
+    if (!write_closer || write_closer == GetCurrentThreadId())
+        return;
+    gt_write_end();
+    Sleep(CLOSING_PARK_MS);
+    InterlockedIncrement(&writes_open);
+}
+
+int gt_writes_finish(u32 ms)
+{
+    write_closer = GetCurrentThreadId();
+    MemoryBarrier();
+    ULONGLONG t0 = GetTickCount64();
+    while (writes_open > 0 && GetTickCount64() - t0 < ms)
+        Sleep(2);
+    fflush(NULL);
+    return (int)writes_open;
+}
+
+static u32 stream_add(FILE *f, int writes)
+{
+    u32 r = 0;
+    EnterCriticalSection(&stream_lock);
+    for (u32 n = 0; n < STREAMS && !r; n++) {
+        u32 i = stream_next;
+        stream_next = (stream_next + 1) % STREAMS;
+        if (!streams[i].f) {
+            streams[i].f = f;
+            streams[i].writes = (u32)writes;
+            r = GA(&streams[i]);
+        }
+    }
+    LeaveCriticalSection(&stream_lock);
+    return r;
+}
+
+static int stream_index(u32 f)
+{
+    u32 off = f - GA(streams);
+    return off < sizeof streams && off % sizeof streams[0] == 0 ? (int)(off / sizeof streams[0]) : -1;
+}
+
+static FILE *stream(u32 f)
+{
+    int i = stream_index(f);
+    if (i >= 0) return streams[i].f;
+    return GP(f) == stdout || GP(f) == stderr ? GP(f) : NULL;
+}
+
+static FILE *stream_take(u32 f, int *writes)
+{
+    int i = stream_index(f);
+    if (i < 0) return NULL;
+    EnterCriticalSection(&stream_lock);
+    FILE *h = streams[i].f;
+    *writes = (int)streams[i].writes;
+    streams[i].f = NULL;
+    LeaveCriticalSection(&stream_lock);
+    return h;
+}
+
+#define STREAM_OR(h, f, none) FILE *h = stream(f); if (!h) return (none)
+
 static int console(u32 f) { return GP(f) == stdout || GP(f) == stderr; }
 static u32 console_vf(const char *fmt, va_list ap)
 {
@@ -214,11 +304,13 @@ u32 h_printf(u32 fmt, const u32 *va) { return console_vf(S(fmt), VA(va)); }
 u32 h_vprintf(u32 fmt, u32 va) { return console_vf(S(fmt), VA(GP(va))); }
 u32 h_fprintf(u32 f, u32 fmt, const u32 *va)
 {
-    return console(f) ? console_vf(S(fmt), VA(va)) : (u32)vfprintf(GP(f), S(fmt), VA(va));
+    STREAM_OR(h, f, (u32)EOF);
+    return console(f) ? console_vf(S(fmt), VA(va)) : (u32)vfprintf(h, S(fmt), VA(va));
 }
 u32 h_vfprintf(u32 f, u32 fmt, u32 va)
 {
-    return console(f) ? console_vf(S(fmt), VA(GP(va))) : (u32)vfprintf(GP(f), S(fmt), VA(GP(va)));
+    STREAM_OR(h, f, (u32)EOF);
+    return console(f) ? console_vf(S(fmt), VA(GP(va))) : (u32)vfprintf(h, S(fmt), VA(GP(va)));
 }
 u32 h_puts(u32 s)
 {
@@ -234,23 +326,26 @@ u32 h_putchar(u32 ch)
 void h_perror(u32 s) { rt_log("%s%s%s\n", s ? S(s) : "", s && *S(s) ? ": " : "", strerror(errno)); }
 u32 h_fwrite(u32 p, u32 size, u32 n, u32 f)
 {
+    STREAM_OR(h, f, 0);
     if (!console(f))
-        return (u32)fwrite(GP(p), size, n, GP(f));
+        return (u32)fwrite(GP(p), size, n, h);
     console_n(GP(p), (size_t)size * n);
     return n;
 }
 u32 h_fputc(u32 ch, u32 f)
 {
+    STREAM_OR(h, f, (u32)EOF);
     if (!console(f))
-        return (u32)fputc((int)ch, GP(f));
+        return (u32)fputc((int)ch, h);
     char b = (char)ch;
     console_n(&b, 1);
     return ch & 0xff;
 }
 u32 h_fputs(u32 s, u32 f)
 {
+    STREAM_OR(h, f, (u32)EOF);
     if (!console(f))
-        return (u32)fputs(S(s), GP(f));
+        return (u32)fputs(S(s), h);
     rt_log("%s", S(s));
     return 1;
 }
@@ -274,7 +369,11 @@ u32 h_vsprintf_chk(u32 buf, u32 flag, u32 cap, u32 fmt, u32 va)
     return (u32)vsnprintf(W(buf), cap, S(fmt), VA(GP(va)));
 }
 u32 h_sscanf(u32 s, u32 fmt, const u32 *va) { return (u32)vsscanf(S(s), S(fmt), VA(va)); }
-u32 h_fscanf(u32 f, u32 fmt, const u32 *va) { return (u32)vfscanf(GP(f), S(fmt), VA(va)); }
+u32 h_fscanf(u32 f, u32 fmt, const u32 *va)
+{
+    STREAM_OR(h, f, (u32)EOF);
+    return (u32)vfscanf(h, S(fmt), VA(va));
+}
 
 const char *gt_host_path(const char *p, char *buf, size_t n);
 
@@ -284,25 +383,106 @@ u32 h_fopen(u32 path, u32 mode)
     snprintf(m, sizeof m - 1, "%s", S(mode));
     if (!strchr(m, 'b'))
         strcat(m, "b");
+    int writes = strpbrk(m, "wa+") != NULL;
+    if (writes)
+        gt_write_begin();
     FILE *f = fopen(gt_host_path(S(path), p, sizeof p), m);
     softrefl_note_file(p);
     if (!f)
         gt_set_errno(errno);
     if (rt_trace)
         rt_log("[file] fopen %s %s -> %p\n", p, m, (void *)f);
-    return GA(f);
+    u32 r = f ? stream_add(f, writes) : 0;
+    if (f && !r) {
+        fclose(f);
+        gt_set_errno(EMFILE);
+    }
+    if (writes && !r)
+        gt_write_end();
+    return r;
 }
-u32 h_fseek(u32 f, u32 off, u32 whence) { return (u32)fseek(GP(f), (long)(s32)off, (int)whence); }
+static void stale(const char *what)
+{
+    if (GT_DEV)
+        rt_log("[file] %s of a file that is closed already: ignored (thread %u)\n", what, (unsigned)GetCurrentThreadId());
+}
+u32 h_fclose(u32 f)
+{
+    int writes = 0;
+    FILE *h = stream_take(f, &writes);
+    if (!h) {
+        stale("fclose");
+        gt_set_errno(EBADF);
+        return (u32)EOF;
+    }
+    u32 r = (u32)fclose(h);
+    if (writes)
+        gt_write_end();
+    return r;
+}
+u32 h_fread(u32 p, u32 size, u32 n, u32 f)
+{
+    STREAM_OR(h, f, 0);
+    return (u32)fread(GP(p), size, n, h);
+}
+u32 h_fgets(u32 p, u32 n, u32 f)
+{
+    STREAM_OR(h, f, 0);
+    return fgets(GP(p), (int)n, h) ? p : 0;
+}
+u32 h_fseek(u32 f, u32 off, u32 whence)
+{
+    STREAM_OR(h, f, (u32)-1);
+    return (u32)fseek(h, (long)(s32)off, (int)whence);
+}
+u32 h_ftell(u32 f)
+{
+    STREAM_OR(h, f, (u32)-1);
+    return (u32)ftell(h);
+}
+void h_rewind(u32 f)
+{
+    FILE *h = stream(f);
+    if (h)
+        rewind(h);
+}
+u32 h_feof(u32 f)
+{
+    STREAM_OR(h, f, 1);
+    return (u32)feof(h);
+}
+u32 h_ferror(u32 f)
+{
+    STREAM_OR(h, f, 1);
+    return (u32)ferror(h);
+}
+u32 h_fflush(u32 f)
+{
+    if (!f)
+        return (u32)fflush(NULL);
+    STREAM_OR(h, f, (u32)EOF);
+    return (u32)fflush(h);
+}
+u32 h_fileno(u32 f)
+{
+    STREAM_OR(h, f, (u32)-1);
+    return (u32)_fileno(h);
+}
 u32 h_setvbuf(u32 f, u32 buf, u32 mode, u32 size)
 {
     int m = mode == 0 ? _IOFBF : mode == 1 ? _IOLBF : _IONBF;
-    return (u32)setvbuf(GP(f), buf ? W(buf) : NULL, m, size ? size : 512);
+    STREAM_OR(h, f, (u32)-1);
+    return (u32)setvbuf(h, buf ? W(buf) : NULL, m, size ? size : 512);
 }
 u32 h_remove(u32 path)
 {
     char p[MAX_PATH * 2];
     return (u32)remove(gt_host_path(S(path), p, sizeof p));
 }
+
+#define FDS 4096
+static volatile LONG fd_open[FDS];
+enum { FD_READS = 1, FD_WRITES };
 
 u32 h_open(u32 path, u32 flags, const u32 *va)
 {
@@ -317,11 +497,18 @@ u32 h_open(u32 path, u32 flags, const u32 *va)
     if (flags & 0x400) f |= _O_TRUNC;
     if (flags & 0x800) f |= _O_EXCL;
     char p[MAX_PATH * 2];
+    int writes = (flags & 3) != 0;
+    if (writes)
+        gt_write_begin();
     int fd = _open(gt_host_path(S(path), p, sizeof p), f, _S_IREAD | _S_IWRITE);
+    if (writes && (fd < 0 || fd >= FDS))
+        gt_write_end();
     softrefl_note_file(p);
     (void)va;
     if (fd < 0)
         gt_set_errno(errno);
+    else if (fd < FDS)
+        InterlockedExchange(&fd_open[fd], writes ? FD_WRITES : FD_READS);
     return (u32)fd;
 }
 u64 h_lseek(u32 fd, u64 off, u32 whence) { return (u64)_lseeki64((int)fd, (s64)off, (int)whence); }
@@ -332,7 +519,21 @@ u32 h_write(u32 fd, u32 buf, u32 n)
         return console_n(GP(buf), n);
     return (u32)_write((int)fd, GP(buf), n);
 }
-u32 h_close(u32 fd) { return net_is_socket(fd) ? net_close(fd) : (u32)_close((int)fd); }
+u32 h_close(u32 fd)
+{
+    if (net_is_socket(fd))
+        return net_close(fd);
+    LONG was = fd < FDS ? InterlockedExchange(&fd_open[fd], 0) : 0;
+    if (!was) {
+        stale("close");
+        gt_set_errno(EBADF);
+        return (u32)-1;
+    }
+    u32 r = (u32)_close((int)fd);
+    if (was == FD_WRITES)
+        gt_write_end();
+    return r;
+}
 u32 h_fcntl(u32 fd, u32 cmd, const u32 *va) { return net_is_socket(fd) ? net_fcntl(fd, cmd, va ? va[0] : 0) : 0; }
 u32 h_ioctl(u32 fd, u32 req, const u32 *va) { return net_is_socket(fd) ? net_ioctl(fd, req, va ? va[0] : 0) : (u32)-1; }
 

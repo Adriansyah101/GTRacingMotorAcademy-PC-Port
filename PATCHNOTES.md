@@ -3,6 +3,56 @@
 Release notes for GTRacingMotorAcademy-PC-Port, the Windows and Linux port of GT Racing: Motor Academy Free+ HD
 1.3.4b. A name in `code` style is a key in `gtracing.ini`. The technical changes are in [`CHANGELOG.md`](CHANGELOG.md).
 
+## v1.0.2
+
+**Download:** from [Releases](https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.2).
+
+| File | SHA-256 |
+|---|---|
+| `GTRacing-PC-Port-1.0.2-Windows-x86.zip` | `34c862133c7706b3b978d1a99118374f2f770b3b85c37b84d2c4dfb7176d8bc0` |
+| `GTRacing-PC-Port-1.0.2-Linux-x86.tar.gz` | `210e547aaf3778659ace2595faa2b16db60f1d8d385d354752c91f1988d8548e` |
+
+Check them with `certutil -hashfile GTRacing-PC-Port-1.0.2-Windows-x86.zip SHA256` on Windows and
+`sha256sum GTRacing-PC-Port-1.0.2-Linux-x86.tar.gz` on Linux. `SHA256SUMS.txt` inside each archive lists each file
+in it.
+
+### Multiplayer, revamped
+
+Online racing has been rebuilt around a lobby. You no longer swap long codes before a race: open the Online tile, pick
+a room and drive. AI drivers can fill the empty places, and all six places earn a reward.
+
+- **Lobbies page:** the Online tile shows a list of open rooms. Join one, create your own, or join a private room with
+  its 6-character code. The long `GT-` codes of 1.0.1 are gone; every player in a room needs 1.0.2.
+- **Slots:** the host sets the room size, 2 to 6 players.
+- **Fill with AI** (`GT_FILL_AI`): AI drivers take the free places when the host presses Start.
+- **Coins and Cash for every place** (`GT_MULTIPLAYER_CASH`): places 1 to 6 are paid, and the finish screen shows both
+  amounts. Before, only the winner was paid. `GT_MULTIPLAYER_CASH=0` gives the old payment.
+- A room closes when its host leaves the game.
+
+### Setup and updates
+
+- **PC menus built for you:** the first start builds the files in `patch\` from your own copy of the game.
+- **Updates:** each start asks GitHub for the latest release, before the game opens. If there is one, a window shows its
+  notes with Update Now and Later. Update Now installs it and starts the game again. Your save, `gtracing.ini`,
+  `patch\`, `add-on\` and game folder are not touched.
+
+### Fixes
+
+- The game could crash or hang on closing after a multiplayer page was open.
+- The game could crash or hang on closing while a screen was loading. It now waits for the load, up to 5 seconds, and
+  finishes the files it is writing.
+
+### Upgrading from v1.0.1
+
+1.0.1 has no updater, so this version is installed by hand once:
+
+1. Extract `GTRacing-PC-Port-1.0.2-Windows-x86.zip` to a new folder.
+2. Move your `GTRacingFreemiumHD.app` folder over from 1.0.1.
+3. Copy `home\` (your save), `gtracing.ini` and `add-on\` from the 1.0.1 folder. `patch\` is built at the first start.
+4. Start `gtracing.exe`. Delete the 1.0.1 folder once the new one runs.
+
+On Linux, do the same with the tar.gz.
+
 ## v1.0.1
 
 **Download:** from [Releases](https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.1).

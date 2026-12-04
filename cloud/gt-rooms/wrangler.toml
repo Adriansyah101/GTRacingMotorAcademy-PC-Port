@@ -1,0 +1,14 @@
+name = "gt-rooms"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gt-rooms"
+database_id = "dc29dc38-1949-4299-bcc8-f59e87d42605"
+
+[vars]
+ROOM_TTL_MS = "45000"
+
+[triggers]
+crons = ["*/15 * * * *"]

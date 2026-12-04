@@ -24,9 +24,9 @@ RESERVE_END = 0x900000
 PC_MENUS_WITH = ("The PC menus are in (patch\\): Options > Display changes the settings above in the game, Options >\n"
                  "Controls shows and changes the keys, the main menu has an Exit tile and the multiplayer page a\n"
                  "Name tile.")
-PC_MENUS_WITHOUT = ("This release has the game's own menus: the PC menus (Options > Display, the keys page in Options >\n"
-                    "Controls, the Exit and Name tiles) come in the optional patch\\ folder (see above), which is\n"
-                    "empty here.  Without its files, change the settings in gtracing.ini.")
+PC_MENUS_WITHOUT = ("The PC menus are built into patch\\ at the first start: Options > Display changes the settings above in\n"
+                    "the game, Options > Controls shows and changes the keys, the main menu has an Exit tile and the\n"
+                    "multiplayer page a Name tile.")
 RELEASE_FILES = ('gtracing.exe', 'SDL3.dll', 'gtracing.ini', 'README.txt', 'IMPORTANT.TXT')
 LINUX_FILES = ('gtracing', 'gtracing.ini', 'README.txt', 'IMPORTANT.TXT')
 LINUX_INI = (('read by gtracing.exe at', 'read by gtracing at'),
@@ -211,6 +211,9 @@ def main():
     linux = opt('--platform', 'windows') == 'linux'
     if opt('--platform', 'windows') not in ('windows', 'linux'):
         fail('--platform: windows or linux')
+    in_code = open(os.path.join(ROOT, 'host', 'games', 'gtracing', 'version.h'), encoding='utf-8').read()
+    if '#define GT_VERSION "%s"' % version not in in_code:
+        fail('--version %s is not GT_VERSION in host/games/gtracing/version.h' % version)
     if not version.replace('.', '').replace('-', '').replace('_', '').isalnum():
         fail('--version: letters, digits, dots and dashes only')
     name = 'GTRacing-PC-Port-%s-%s-x86%s' % (version, 'Linux' if linux else 'Windows', '-PRIVATE' if with_patch else '')
@@ -275,8 +278,7 @@ def main():
     menus = PC_MENUS_WITH if with_patch else PC_MENUS_WITHOUT
     readme = readme.replace('{PC_MENUS}', menus.replace('patch\\', 'patch' + sep))
     if with_patch:
-        readme = readme.replace('the PC menus, see below; empty in the %s)' % ('tar.gz' if linux else 'zip'),
-                                'the PC menus, in this copy)  ' + ('     ' if linux else ''))
+        readme = readme.replace('the PC menus, built at the first start)', 'the PC menus, in this copy)')
     with open(os.path.join(dest, 'README.txt'), 'w', encoding='utf-8', newline=eol) as f:
         f.write(readme)
     if with_patch:
@@ -287,7 +289,7 @@ def main():
         print('patch/: %d files (Gameloft menu files, changed: this folder is PRIVATE, do not share it)' %
               len(os.listdir(src)))
     else:
-        print('patch/: left out (Gameloft menu files; --include-patch for a private copy)')
+        print('patch/: left out (the first start builds it; --include-patch for a private copy)')
 
     for d in NOTE_DIRS:
         os.makedirs(os.path.join(dest, d), exist_ok=True)

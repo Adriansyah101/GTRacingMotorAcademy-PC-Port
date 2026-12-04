@@ -59,6 +59,22 @@ python -I host\build.py --platform linux --release
 
 On Windows the last two run in WSL. On Linux, run `python3 -I host/build.py --platform linux` there.
 
+## Files made at the first start
+
+- **`patch\`**: `tools/make_patch_delta.py` writes the difference between the game's menu files and the patched ones
+  to `build/host/gen/patchdelta.c`. The delta holds no picture or text of the game. `features/patchbuild.c` rebuilds
+  the files and checks each against its SHA-256.
+- **`add-on\`**: `host/build.py` reads the `add-on\` folder in the repository's root (ignored by git) and writes
+  `host/games/gtracing/addon_manifest.gen.h`, the path, size and SHA-256 of each file this build requires. Files at
+  the folder's top and `.txt` notes are left out. Without the folder, or with an empty `GT_ADDON_PACK_URL`, the list
+  is empty, and the build checks and downloads nothing. The list comes from the build only; the pack is a plain zip, with or without `add-on/` in its
+  paths. `GT_ADDON_PACK_URL` in `host/games/gtracing/content_url.h` is the pack's address; it is compiled in only with
+  a list that is not empty. `python -I tools\make_manifest.py --zip PACK.zip add-on HEADER` writes the pack. Put only
+  content you may share in the folder and the pack.
+- **Updates**: the version is in `host/games/gtracing/version.h`. Release builds ask for `releases/latest`; development
+  builds only use `GT_UPDATE_URL`, with `GT_UPDATE_ANSWER=1` or `0` in place of the window. A release needs an asset
+  whose name ends in `-Windows-x86.zip` and one that ends in `-Linux-x86.tar.gz`.
+
 ## Mandatory checks
 
 Run all of these before a pull request, on all four builds (Windows and Linux, development and release).
@@ -67,7 +83,7 @@ Run all of these before a pull request, on all four builds (Windows and Linux, d
    change.
 2. **Layer check.** `python -I tools\layer_check.py`, the same with `--release`, with `--platform linux` and with
    `--platform linux --release` must print `layer check: clean`.
-3. **Self-test.** `--selftest` must report `0 of 124 checks failed` (or 0 of the new total) in the log. Run it with a
+3. **Self-test.** `--selftest` must report `0 of 126 checks failed` (or 0 of the new total) in the log. Run it with a
    scratch save, log and settings file, never your own:
 
    ```
@@ -101,6 +117,9 @@ Run all of these before a pull request, on all four builds (Windows and Linux, d
    python -I tests\difftest.py GTRacingFreemiumHD.app\GTRacingFreemiumHD analysis\stage1\functions.json build\difftest
    python -I tests\functest.py GTRacingFreemiumHD.app\GTRacingFreemiumHD analysis\stage1\functions.json build\functest
    ```
+7. **Online**, for changes in `host/shims/p2pnet.c`, `http.c`, `portmap.c` or `cloud/gt-rooms/`:
+   `python -I tools\p2ptest\run.py` must print `p2ptest: PASS`, and `node cloud\gt-rooms\test\local.mjs test` must
+   report 0 failed. Both need Node.js 22.5 or later (`node:sqlite`).
 
 ## Code style
 

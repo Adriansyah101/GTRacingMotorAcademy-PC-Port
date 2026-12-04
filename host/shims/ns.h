@@ -75,6 +75,10 @@ extern const char *gt_guest_home, *gt_guest_bundle;
 const char *gt_host_path(const char *guest, char *buf, size_t n);
 u8 *gt_read_file(const char *guest_path, u32 *len);
 int gt_write_file(const char *guest_path, const void *p, u32 n);
+void gt_write_begin(void);
+void gt_write_end(void);
+int gt_writes_finish(u32 ms);
+void ns_defaults_save(void);
 void gt_paths_init(const char *host_bundle, const char *exe_dir);
 
 double ns_now(void);

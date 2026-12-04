@@ -1,4 +1,4 @@
-GT Racing: Motor Academy HD - PC port 1.0.1 (Linux, x86)
+GT Racing: Motor Academy HD - PC port 1.0.2 (Linux, x86)
 ========================================================
 
 A static recompilation of the iPad game (free edition, version 1.3.4b) that runs on Linux as a 32-bit program.
@@ -27,14 +27,14 @@ Setting up
 2. Run ./gtracing from this folder.  If the archive was unpacked without its permissions, first run:
        chmod +x gtracing
 
-Moving from the Windows version: the save and the settings carry over.  Copy home/, gtracing.ini, patch/ and
+Moving from the Windows version: the save and the settings carry over.  Copy home/, gtracing.ini and
 add-on/ from the Windows folder into this one.
 
 The folder then looks like this:
     gtracing
     gtracing.ini
     GTRacingFreemiumHD.app/      (your copy of the game; empty in the tar.gz)
-    patch/                       (optional: the PC menus, see below; empty in the tar.gz)
+    patch/                       (the PC menus, built at the first start)
     add-on/                      (optional: extra content, see below; empty in the tar.gz)
     home/                        (made at the first start: your save)
     IMPORTANT.TXT                (the link to the notes and downloads)
@@ -42,15 +42,16 @@ The folder then looks like this:
 Each empty folder holds a short note on what goes in it.  The game never reads the notes.
 
 
-Optional folders: patch/ and add-on/
-------------------------------------
+The folders patch/ and add-on/
+-------------------------------
 Two folders next to gtracing add to the game.  The game runs without them.
-    patch/       the PC menus: Options > Display, the keys page in Options > Controls, and the Exit and Name
-                 tiles
+    patch/       the PC menus: Options > Display, the keys page in Options > Controls, the Lobbies page and the
+                 Exit and Name tiles.  The first start builds them from your copy of the game.  To see the
+                 game's own menus, add GT_PC_CONTROLS=0 to gtracing.ini.
     add-on/      extra content, one folder per add-on: more cars (Dodge, Ferrari, Hyundai), the paid edition's
                  extra licence tests and its 44 kHz audio
 
-The notes and downloads for both are at:
+More notes are at:
     http://tiny.cc/gtracingpc
 
 An add-on is turned off by deleting (or moving out) its folder in add-on/.  A save that holds an add-on car still
@@ -80,7 +81,11 @@ What the log and the crash report never hold: the names of your folders, your us
 your public internet address.  Each is written as a tag (~, %EXE%, %USER%, %PC%, %IP%, ...) or blanked out, so
 both files are safe to send with a bug report.  To write no log at all, add GT_LOG=0 to gtracing.ini.
 
-The game connects to the internet only for two things.  Multiplayer (Local, Bluetooth and Online with room
+At each start the game asks GitHub for the latest release of this port.  If it is newer, a window shows its
+notes with Update Now and Later.  Update Now installs it and starts the game again; your save, settings,
+patch/, add-on/ and game folder stay as they are.  Nothing but the port's version number is sent.
+
+Otherwise the game connects to the internet for two things.  Multiplayer (Local, Bluetooth and Online with room
 codes) talks to the other players' PCs, and to your own router to open a port.  And the Red Bull leaderboard
 asks its server for the best times when you open that page (at most once a minute) and sends it your best
 lap: the time, the name you go by and a random player number the game made; never your user name, your PC's

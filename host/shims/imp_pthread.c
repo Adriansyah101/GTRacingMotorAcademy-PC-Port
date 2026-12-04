@@ -4,6 +4,7 @@
 
 #include "abi.h"
 #include "rt.h"
+#include "ui.h"
 
 #define SIG_MUTEX_INIT   0x32AAABA7u
 #define SIG_RMUTEX_INIT  0x32AAABA1u
@@ -179,10 +180,14 @@ typedef struct ThreadRec {
     u32 start, arg, result;
     u32 stack;
     void *exit_jb[5];
-    int detached;
+    int detached, load;
 } ThreadRec;
 
 static __thread ThreadRec *self_rec;
+static volatile LONG loads_running, loads_started;
+
+int gt_loads_running(void) { return (int)loads_running; }
+int gt_loads_started(void) { return (int)loads_started; }
 
 u32 h_pthread_attr_init(u32 a)
 {
@@ -199,10 +204,19 @@ static DWORD WINAPI thread_main(void *p)
     ThreadRec *t = p;
     self_rec = t;
     rt_thread_new(t->stack < 256 * 1024 ? 256 * 1024 : t->stack);
+    if (GT_DEV && t->load && dev_getenv("GT_TEST_SLOW_LOAD"))
+        Sleep((DWORD)rt_parse_int(dev_getenv("GT_TEST_SLOW_LOAD"), 0, 0, 60000));
     if (!__builtin_setjmp(t->exit_jb))
         t->result = rt_call1(t->start, t->arg);
+    if (t->load)
+        InterlockedDecrement(&loads_running);
     rt_thread_end();
     return 0;
+}
+
+static int is_screen_load(u32 start, u32 arg)
+{
+    return start == GT_WORKER_THREAD && rd32(rd32(arg) + GT_WORKER_RUN) == GT_LOADER_RUN;
 }
 
 u32 h_pthread_create(u32 out, u32 attr, u32 start, u32 arg)
@@ -212,8 +226,15 @@ u32 h_pthread_create(u32 out, u32 attr, u32 start, u32 arg)
     t->arg = arg;
     t->stack = attr && rd32(attr) == 0x54484441 ? rd32(attr + 4) : 512 * 1024;
     t->detached = attr && rd32(attr) == 0x54484441 && rd32(attr + 8) == 2;
+    int load = t->load = is_screen_load(start, arg);
+    if (load) {
+        InterlockedIncrement(&loads_running);
+        InterlockedIncrement(&loads_started);
+    }
     t->h = CreateThread(NULL, 16u << 20, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->h) {
+        if (load)
+            InterlockedDecrement(&loads_running);
         free(t);
         return 35;
     }

@@ -8,6 +8,7 @@
 #include <ucontext.h>
 #endif
 
+#include "game_hooks.h"
 #include "gl.h"
 #include "liveblocks.h"
 #include "loader.h"
@@ -51,6 +52,14 @@ static int take_app(const char *path)
         return 1;
     }
     return -1;
+}
+
+static int has_arg(int argc, char **argv, const char *arg)
+{
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], arg))
+            return 1;
+    return 0;
 }
 
 static int find_app(int argc, char **argv)
@@ -355,7 +364,8 @@ int main(int argc, char **argv)
     if (s)
         *s = 0;
     const char *wait_pid = getenv("GT_WAIT_PID");
-    if (wait_pid && *wait_pid) {
+    int restarted = wait_pid && *wait_pid;
+    if (restarted) {
         HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)strtoul(wait_pid, NULL, 10));
         if (h) {
             WaitForSingleObject(h, 20000);
@@ -395,6 +405,8 @@ int main(int argc, char **argv)
     if ((u32)(uintptr_t)gt_reserve_start != GT_RESERVE_START)
         rt_fatal("the exe's reserved range starts at %p, not 0x%x (link with " GT_LD ")", gt_reserve_start,
                  GT_RESERVE_START);
+    if (!has_arg(argc, argv, "--selftest") && !has_arg(argc, argv, "--objc-dump"))
+        update_boot(exe_dir, restarted);
     int found = find_app(argc, argv);
     if (found < 0)
         rt_fatal("The " GT_GAME_NAME ".app folder next to " GT_EXE_NAME " has no game in it.  Copy the files of "
@@ -402,6 +414,8 @@ int main(int argc, char **argv)
     if (!found)
         rt_fatal("no " GT_GAME_NAME ".app next to the program (or give --app <folder>)");
     rt_hide_path(app_dir, "%APP%");
+    if (!has_arg(argc, argv, "--selftest") && !has_arg(argc, argv, "--objc-dump"))
+        content_boot(app_dir, exe_dir);
     snprintf(path, sizeof path, "%s" GT_SEP GT_GAME_NAME, app_dir);
 
     RtThread *t = rt_thread_new(8u << 20);

@@ -17,6 +17,10 @@
 #define GT_HOSTFN_SIZE     0x00008000
 #define GT_RESERVE_END     0x00900000
 
+#define GT_WORKER_THREAD   0x00304364
+#define GT_WORKER_RUN      8
+#define GT_LOADER_RUN      0x002740d4
+
 #define GT_LOW_DELTA       (GT_LOWCOPY_BASE - GT_LOW_START)
 
 #define GT_GAME_NAME   "GTRacingFreemiumHD"

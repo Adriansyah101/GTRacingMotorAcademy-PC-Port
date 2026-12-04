@@ -1,11 +1,51 @@
 # Changelog
 
 All notable changes to GTRacingMotorAcademy-PC-Port. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Keep a Changelog](https://keepachangelog.com/), and versions follow
 [Semantic Versioning](https://semver.org/).
 Player-facing notes are in [`PATCHNOTES.md`](PATCHNOTES.md), fault details in [`FIXES.md`](FIXES.md).
 
 ## [Unreleased]
+
+## [1.0.2]
+
+### Added
+
+- Online lobby: the Lobbies page (`tools/swfpatch_lobbies.py`, `features/lobby.c`) with a room list, Create Lobby and
+  6-character private codes; Slots 2 to 6; room server in `cloud/gt-rooms` (`GT_LOBBY_URL`); peer-to-peer tunnel with
+  STUN hole punching and router port mapping (`shims/p2pnet.c`, `shims/portmap.c`, `shims/http.c`, `GT_P2P_PORT`). A
+  room is closed on every normal exit (`shims/quitguard.c`).
+- Fill with AI (`features/lobbyai.c`, `GT_FILL_AI`): AI drivers on the free places of an Online race.
+- `GT_PLAYER_NAME`: the player's name, also written by the Name tile.
+- `tools/p2ptest`: tests of the network layer.
+- Updates: `features/update.c`, `updatetext.c` and `updateinstall.c` ask GitHub for the latest release before the game
+  opens, show its notes with Update Now and Later, download it, check size and SHA-256, unpack it
+  (`shims/ziparc.c`, `shims/targz.c`) and swap the files with a rollback; `features/relaunch.c` starts the new program.
+- The PC menus are built at the first start from the player's own game and a compiled-in delta
+  (`tools/make_patch_delta.py`, `features/patchbuild.c`).
+- The add-on check and pack download: `host/build.py` writes the list of required files of a build from the local
+  `add-on\` folder (`tools/make_manifest.py`), and `features/content.c`, `shims/fetch.c` and `shims/bootwin.c` check
+  and repair those files from `GT_ADDON_PACK_URL` (`GT_ADDON_DOWNLOAD`). A build with an empty list checks and
+  downloads nothing; an empty `GT_ADDON_PACK_URL` gives an empty list, and the 1.0.2 release has one.
+- Coins and cash for every place of a multiplayer race (`features/mpreward.c`, `GT_MULTIPLAYER_CASH`), shown on the
+  finish panel.
+- miniz 3.0.2 (MIT) in `host/third_party/miniz/`.
+- `--selftest`: 126 checks.
+
+### Changed
+
+- `tools/package_release.py` stops when `--version` is not `GT_VERSION`.
+- The Display tile's picture is drawn by code.
+- `GT_MULTIPLAYER` is the new name of `GT_LAN_MULTIPLAYER`; the old key still works.
+- Online rooms replace the `GT-XXXX-XXXX-XXXX-XXXX` codes.
+
+### Fixed
+
+- A crash or hang on closing the game after a network page was open: the game closed file numbers it never opened and
+  closed three files twice. The port now refuses both (`shims/imp_libc.c`).
+- The game's usage tracker saved from two threads without a lock (`features/trackerlock.c`).
+- A crash or hang on closing the game while a screen was loading: the exit waits up to 5 seconds for the load, a hung
+  shutdown is cut off after 5 seconds, and files being written are finished first (`shims/imp_pthread.c`, `shims/uikit.c`, `shims/imp_libc.c`, `shims/imp_stream.c`).
 
 ## [1.0.1]
 
@@ -124,6 +164,7 @@ Player-facing notes are in [`PATCHNOTES.md`](PATCHNOTES.md), fault details in [`
 - `gtracing.ini` parsing: malformed numbers take the default, out-of-range numbers are clamped, NaN and infinities are
   rejected, a UTF-8 BOM is skipped, over-long lines and invalid keys are skipped and logged.
 
-[Unreleased]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Adriansyah101/GTRacingMotorAcademy-PC-Port/releases/tag/v1.0.0

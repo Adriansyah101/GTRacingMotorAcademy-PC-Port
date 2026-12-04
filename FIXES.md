@@ -144,18 +144,33 @@ The game lays out gameswf menus for a 4:3 stage (`render/widescreen.c`, `GT_WIDE
   connection, so the dead Gameloft services give up at once. `GT_LAN_MULTIPLAYER` opens real sockets (Winsock with the
   Darwin ABI) to local addresses only, reports the PC's adapters through `getifaddrs` and implements GameKit's
   `GKSession` over UDP beacons and TCP for the Bluetooth mode (`gk.c`).
-- **Online play** (`features/p2p.c`): Gameloft's lobby is gone. The Online tile runs the Local game over the internet,
-  with keyed room codes `GT-XXXX-XXXX-XXXX-XXXX` and the host's UDP port opened by NAT-PMP or UPnP.
+- **Online play** (`host/shims/p2pnet.c`, `features/p2p.c`, `features/lobby.c`): Gameloft's lobby is gone. The Online
+  tile opens the Lobbies page, which runs the Local game over the internet: a public room list, private rooms with a
+  6-character code, 2 to 6 places (the game's grid), UDP hole punching and NAT-PMP or UPnP on the host's router.
+- **Fill with AI** (`features/lobbyai.c`): on Start the host adds AI drivers to the free places as players of its own.
+  Guests with the same version see them drive and finish; the drivers leave the lobby after the race.
 - **Garage Screenshot button** (port fault, crash): `-[EAGLView saveViewToPhotoLibrary:]` needs `CGImage`,
   `+[UIImage imageWithCGImage:]` and `UIImageWriteToSavedPhotosAlbum`. `cg.c` provides them and writes a landscape PNG
   through GDI+ to `%USERPROFILE%\Pictures\GT Racing`.
 - **Missing add-on cars** (port fault of the add-on design, `GT_MISSING_CARS`): a save keeps a car's number, and the
   car table is built from the files present. A car whose add-on is gone is hidden, and the save loads.
+- **Crash or hang while closing** (port fault): after a network page was opened, the game closes file numbers it never
+  opened and closes some files twice; an iPad ignores both. On Windows those numbers belong to files in use, so a file
+  could be shut while it was being read or saved. `imp_libc.c` closes only what the game opened.
+- **Usage tracker saved by two threads at once** (original fault, `features/trackerlock.c`): one lock around its save.
 - **Crashes** (`host/core/crashdump.c`): a minidump and a message box, scrubbed as described in the README's Privacy
   section.
 - **Settings parsing** (`host/core/settings.c`): malformed numbers take the default, out-of-range numbers are clamped,
   NaN and infinities are rejected, a UTF-8 BOM is skipped, over-long lines and invalid key names are skipped and
   logged.
+- **Closing while a screen loads** (a race in the game's shutdown): the loader thread (worker object, run function
+  `0x2740d4`) fills the sound groups while `applicationWillTerminate:` (`0x307670`) makes the game thread stop them
+  (`0x1338cc` -> `0x12d3a4` -> `0x50aa4c`), and a group that is not filled yet is a `NULL` pointer. The main loop now
+  runs on for up to 5 seconds until the loader ends. The wait comes before the game is told to close, because the
+  loader itself waits for the game thread. After 5 seconds the game's shutdown is left out. A second case hangs: the
+  background worker that loads the menu's car (`0x2743e8`) waits for the game thread, and the game thread joins that
+  worker (`0x2b5840`). A shutdown that has not ended after 5 seconds is cut off. Every way out ends in
+  `gt_writes_finish`: files open for writing get up to 2 seconds to be closed, and no other thread opens new ones.
 
 ## Linux
 
@@ -232,7 +247,7 @@ Kept as they are.
 5. **Reflection map on near scenery:** the race's live reflection map is a wide view from the car on every track. Tall
    scenery right beside the track (the Scandinavia walls and cliffs) fills it; `GT_SOFT_REFLECTION` softens it there.
 6. **Gameloft's servers are gone.** Ads, Customer Care, Gameloft LIVE and the online lobby do not work. The Display
-   page takes Customer Care's tile; the port's peer-to-peer Online play and its own Red Bull leaderboard replace the
+   page takes Customer Care's tile; the port's own room list (`cloud/gt-rooms`) and Red Bull leaderboard replace the
    lobby and the online board.
 7. **gameswf name lookups are slow:** the game walks the display tree by name, 20 to 30 % of the main thread in the
    menus. The iPad does the same walk; `GT_FAST_SWF_FIND` and `GT_SWF_MISS_CACHE` do it in host code with a cache of

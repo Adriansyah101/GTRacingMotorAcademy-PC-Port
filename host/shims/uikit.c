@@ -8,6 +8,7 @@
 #include "uikit_input.h"
 #include "game_hooks.h"
 #include "net.h"
+#include "p2pnet.h"
 
 SDL_Window *ui_window;
 static float ui_scale = 1.0f;
@@ -1199,6 +1200,12 @@ static void bg_poll(id delegate)
         bg_fps_minimized = env_int("GT_MINIMIZED_FPS", 10, 1, 240);
         e = getenv("GT_MINIMIZED_PAUSE");
         bg_pause_on = !(e && *e == '0');
+        e = dev_getenv("GT_NO_BG_PAUSE");
+        if (e && *e == '1') {
+            bg_on = 0;
+            rt_log("[bg] GT_NO_BG_PAUSE=1: full frame rate and no pause in the background\n");
+            return;
+        }
         if (bg_on)
             rt_log("[bg] background throttle: %d fps behind other windows, %d minimized%s\n", bg_fps_unfocused,
                    bg_fps_minimized, bg_pause_on ? ", the game paused while minimized" : "");
@@ -1266,11 +1273,84 @@ static void bg_test(void)
     }
 }
 
+#define LOAD_WAIT_MS 5000
+#define WRITE_WAIT_MS 2000
+#define SHUTDOWN_WAIT_MS 5000
+#define WATCH_STACK (256u * 1024)
+
+static void load_quit_test(void)
+{
+    static int nth = -2, ms;
+    static double at;
+    if (nth == -2) {
+        const char *e = dev_getenv("GT_TEST_QUIT_LOAD");
+        nth = -1;
+        if (e && sscanf(e, "%d:%d", &nth, &ms) != 2)
+            nth = -1;
+    }
+    if (nth <= 0 || gt_loads_started() < nth)
+        return;
+    if (at <= 0)
+        at = ns_now() + ms / 1000.0;
+    if (ns_now() >= at) {
+        nth = 0;
+        dev_log("[ui] test: closing %d ms into load %d (%d running, frame %u)\n", ms, gt_loads_started(),
+                gt_loads_running(), eagl_frames());
+        ui_quit = 1;
+    }
+}
+
+static void wait_for_load(void)
+{
+    if (!gt_loads_running())
+        return;
+    double t0 = ns_now(), waited = 0;
+    while (gt_loads_running() && waited < LOAD_WAIT_MS / 1000.0) {
+        SDL_PumpEvents();
+        ns_run_loop_once();
+        Sleep(2);
+        waited = ns_now() - t0;
+    }
+    rt_log("[exit] a screen was loading: waited %.2f s, %s\n", waited, gt_loads_running() ? "still loading" : "loaded");
+}
+
+__attribute__((noreturn)) static void end_process(int at_once)
+{
+    static volatile LONG ending;
+    if (InterlockedExchange(&ending, 1))
+        for (;;)
+            Sleep(INFINITE);
+    int left = gt_writes_finish(WRITE_WAIT_MS);
+    if (left)
+        rt_log("[exit] %d files are still open for writing\n", left);
+    ns_defaults_save();
+    if (at_once)
+        ExitProcess(0);
+    exit(0);
+}
+
+static DWORD WINAPI shutdown_watch(void *unused)
+{
+    (void)unused;
+    Sleep(SHUTDOWN_WAIT_MS);
+    rt_log("[exit] the game's shutdown has not ended in %d s: the game ends now\n", SHUTDOWN_WAIT_MS / 1000);
+    rt_thread_new(WATCH_STACK);
+    end_process(1);
+}
+
+static void watch_shutdown(void)
+{
+    HANDLE t = CreateThread(NULL, 0, shutdown_watch, NULL, 0, NULL);
+    if (t)
+        CloseHandle(t);
+}
+
 u32 h_UIApplicationMain(u32 argc, u32 argv, u32 principal, u32 delegate_name)
 {
     (void)argc;
     (void)argv;
     timeBeginPeriod(1);
+    quit_guard_install();
     make_window();
     steer_init();
     u32 pc = principal ? objc_getClass_addr(ns_utf8(principal)) : 0;
@@ -1300,6 +1380,8 @@ u32 h_UIApplicationMain(u32 argc, u32 argv, u32 principal, u32 delegate_name)
     while (!ui_quit) {
         ui_pump();
         bg_test();
+        if (GT_DEV)
+            load_quit_test();
         bg_poll(delegate);
         double next = ns_run_loop_once();
         if (ui_quit)
@@ -1319,12 +1401,19 @@ u32 h_UIApplicationMain(u32 argc, u32 argv, u32 principal, u32 delegate_name)
         }
     }
     rt_log("[ui] window closed: the application terminates\n");
+    p2p_shutdown();
+    wait_for_load();
+    watch_shutdown();
     if (!bg_paused) {
         deliver(delegate, "applicationWillResignActive:", "UIApplicationWillResignActiveNotification");
         deliver(delegate, "applicationDidEnterBackground:", "UIApplicationDidEnterBackgroundNotification");
     }
-    deliver(delegate, "applicationWillTerminate:", "UIApplicationWillTerminateNotification");
-    exit(0);
+    int loading = gt_loads_running();
+    if (loading)
+        rt_log("[exit] still loading: the game ends without its own shutdown\n");
+    else
+        deliver(delegate, "applicationWillTerminate:", "UIApplicationWillTerminateNotification");
+    end_process(loading);
 }
 
 static u32 sysctl_value(const void *v, u32 n, u32 oldp, u32 oldlenp)
