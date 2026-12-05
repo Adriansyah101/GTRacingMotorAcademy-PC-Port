@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <time.h>
 #include "plat.h"
@@ -159,6 +160,60 @@ u32 h_strtok_r(u32 s, u32 delim, u32 save)
     char *r = strtok_s(s ? W(s) : NULL, S(delim), &ctx);
     wr32(save, GA(ctx));
     return GA(r);
+}
+/* strtol and friends: the game's char ** is a 4-byte word, so the C library gets a pointer of the host's own (on
+   arm64-v8a it would store 8 bytes over the game's word and the next one).  long is the game's 32 bits. */
+static void put_end(u32 endp, const char *e)
+{
+    if (endp)
+        wr32(endp, GA(e));
+}
+u32 h_strtol(u32 s, u32 endp, u32 base)
+{
+    char *e;
+    long long v = strtoll(S(s), &e, (int)base);
+    put_end(endp, e);
+    if (v > INT32_MAX || v < INT32_MIN) {
+        gt_set_errno(ERANGE);
+        v = v > 0 ? INT32_MAX : INT32_MIN;
+    }
+    return (u32)(s32)v;
+}
+u32 h_strtoul(u32 s, u32 endp, u32 base)
+{
+    char *e;
+    const char *p = S(s);
+    errno = 0;
+    unsigned long long v = strtoull(p, &e, (int)base);
+    put_end(endp, e);
+    while (isspace((u8)*p))
+        p++;
+    unsigned long long mag = *p == '-' ? 0ull - v : v;
+    if (errno == ERANGE || mag > UINT32_MAX) {
+        gt_set_errno(ERANGE);
+        return UINT32_MAX;
+    }
+    return (u32)v;
+}
+u64 h_strtoll(u32 s, u32 endp, u32 base)
+{
+    char *e;
+    errno = 0;
+    long long v = strtoll(S(s), &e, (int)base);
+    put_end(endp, e);
+    if (errno == ERANGE)
+        gt_set_errno(ERANGE);
+    return (u64)v;
+}
+double h_strtod(u32 s, u32 endp)
+{
+    char *e;
+    errno = 0;
+    double v = strtod(S(s), &e);
+    put_end(endp, e);
+    if (errno == ERANGE)
+        gt_set_errno(ERANGE);
+    return v;
 }
 u32 h_strerror(u32 e)
 {
@@ -438,8 +493,59 @@ u32 h_vsprintf_chk(u32 buf, u32 flag, u32 cap, u32 fmt, u32 va)
 #define SCAN_ARGS(w) GP((w)[0]), GP((w)[1]), GP((w)[2]), GP((w)[3]), GP((w)[4]), GP((w)[5]), GP((w)[6]), \
                      GP((w)[7]), GP((w)[8]), GP((w)[9]), GP((w)[10]), GP((w)[11]), GP((w)[12]), GP((w)[13]), \
                      GP((w)[14]), GP((w)[15])
-u32 h_sscanf(u32 s, u32 fmt, const u32 *va) { return (u32)sscanf(S(s), S(fmt), SCAN_ARGS(va)); }
-u32 h_fscanf(u32 f, u32 fmt, const u32 *va) { return (u32)fscanf(GF(f), S(fmt), SCAN_ARGS(va)); }
+/* The game's long, size_t and ptrdiff_t are 32 bits: on a 64-bit host "%ld" would store 8 bytes, so the l (not
+   ll, and not %lf's), z and t of a conversion are taken out. */
+static const char *scan_fmt(const char *f, char *out, size_t n)
+{
+#if defined(__LP64__)
+    size_t k = 0;
+    while (*f && k + 4 < n) {
+        if (*f != '%') {
+            out[k++] = *f++;
+            continue;
+        }
+        out[k++] = *f++;
+        if (*f == '%') {
+            out[k++] = *f++;
+            continue;
+        }
+        while ((*f == '*' || isdigit((u8)*f)) && k + 4 < n)
+            out[k++] = *f++;
+        if (*f == 'l' && f[1] == 'l') {
+            out[k++] = *f++;
+            out[k++] = *f++;
+        } else if (*f == 'z' || *f == 't' || (*f == 'l' && f[1] && strchr("diouxXn", f[1]))) {
+            f++;
+        }
+        if (*f == '[') {                    /* a scanset is copied whole: a % in it is a character */
+            out[k++] = *f++;
+            if (*f == '^' && k + 2 < n)
+                out[k++] = *f++;
+            if (*f == ']' && k + 2 < n)
+                out[k++] = *f++;
+            while (*f && *f != ']' && k + 2 < n)
+                out[k++] = *f++;
+        }
+    }
+    out[k] = 0;
+    if (*f)
+        rt_fatal("scanf: a format longer than %zu bytes", n);
+    return out;
+#else
+    (void)out; (void)n;
+    return f;
+#endif
+}
+u32 h_sscanf(u32 s, u32 fmt, const u32 *va)
+{
+    char f[512];
+    return (u32)sscanf(S(s), scan_fmt(S(fmt), f, sizeof f), SCAN_ARGS(va));
+}
+u32 h_fscanf(u32 f, u32 fmt, const u32 *va)
+{
+    char t[512];
+    return (u32)fscanf(GF(f), scan_fmt(S(fmt), t, sizeof t), SCAN_ARGS(va));
+}
 #else
 u32 h_sprintf(u32 buf, u32 fmt, const u32 *va) { return (u32)vsprintf(W(buf), S(fmt), VA(va)); }
 u32 h_snprintf(u32 buf, u32 n, u32 fmt, const u32 *va) { return (u32)vsnprintf(W(buf), n, S(fmt), VA(va)); }

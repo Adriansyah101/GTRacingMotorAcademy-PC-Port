@@ -6,7 +6,8 @@
    one owner, > 0 shared, -1 "leaked" (someone holds a pointer into it: copies must clone).  The
    empty string is one static _Rep that is never freed.  The game inlines much of basic_string
    (size(), c_str(), _M_dispose's test...), so the layout and conventions are libstdc++'s exactly.
-   A 32-bit host: guest pointers are host pointers, so this file uses plain C pointers.
+   Guest and host addresses are the same, but the guest's pointers are 4 bytes and the host's may be 8
+   (arm64-v8a): every pointer kept in a structure the game sees (string, tree node, list node) is a u32.
 
    Functions returning a std::string by value get the result's address first (sret in r0). */
 #include <stdint.h>
@@ -28,9 +29,11 @@ static struct { Rep rep; char nul[4]; } empty_rep;
 #define REP(d) ((Rep *)((char *)(d) - sizeof(Rep)))
 #define DATA(r) ((char *)(r) + sizeof(Rep))
 
-typedef struct { char *p; } string;
+typedef struct { u32 gp; } string;
+_Static_assert(sizeof(string) == 4, "std::string is one guest pointer");
+#define CHARS(s) ((char *)GP((s)->gp))
 
-static Rep *rep_of(const string *s) { return REP(s->p); }
+static Rep *rep_of(const string *s) { return REP(CHARS(s)); }
 static size_type len_of(const string *s) { return rep_of(s)->length; }
 
 /* std::length_error / std::out_of_range: the game never catches these; stop with the reason. */
@@ -113,13 +116,13 @@ static void mutate(string *s, size_type pos, size_type len1, size_type len2)
     if (nsize > r->capacity || r->refcount > 0) {
         Rep *n = rep_create(nsize, r->capacity);
         if (pos)
-            memcpy(DATA(n), s->p, pos);
+            memcpy(DATA(n), CHARS(s), pos);
         if (how_much)
-            memcpy(DATA(n) + pos + len2, s->p + pos + len1, how_much);
+            memcpy(DATA(n) + pos + len2, CHARS(s) + pos + len1, how_much);
         rep_dispose(r);
-        s->p = DATA(n);
+        s->gp = GA(DATA(n));
     } else if (how_much && len1 != len2) {
-        memmove(s->p + pos + len2, s->p + pos + len1, how_much);
+        memmove(CHARS(s) + pos + len2, CHARS(s) + pos + len1, how_much);
     }
     rep_set_length(rep_of(s), nsize);
 }
@@ -152,34 +155,34 @@ static string *replace_raw(string *self, size_type pos, size_type n1, const char
     if (len_of(self) - n1 > MAX_SIZE - n2)
         gt_cxx_throw_length("basic_string::replace");
     char *tmp = NULL;
-    if (n2 && src >= self->p && src <= self->p + len_of(self)) {
+    if (n2 && src >= CHARS(self) && src <= CHARS(self) + len_of(self)) {
         tmp = malloc(n2);
         memcpy(tmp, src, n2);
         src = tmp;
     }
     mutate(self, pos, n1, n2);
     if (n2)
-        memcpy(self->p + pos, src, n2);
+        memcpy(CHARS(self) + pos, src, n2);
     free(tmp);
     return self;
 }
 
 /* constructors, destructor, assignment */
 
-string *h_ZNSsC1Ev(string *self) { self->p = DATA(&empty_rep.rep); return self; }
+string *h_ZNSsC1Ev(string *self) { self->gp = GA(DATA(&empty_rep.rep)); return self; }
 string *h_ZNSsC1EPKcRKSaIcE(string *self, const char *s, void *a)
 {
     (void)a;
-    self->p = construct(s, s ? (size_type)strlen(s) : 0);
+    self->gp = GA(construct(s, s ? (size_type)strlen(s) : 0));
     return self;
 }
 string *h_ZNSsC1EPKcmRKSaIcE(string *self, const char *s, size_type n, void *a)
 {
     (void)a;
-    self->p = construct(s, n);
+    self->gp = GA(construct(s, n));
     return self;
 }
-string *h_ZNSsC1ERKSs(string *self, const string *o) { self->p = rep_grab(rep_of(o)); return self; }
+string *h_ZNSsC1ERKSs(string *self, const string *o) { self->gp = GA(rep_grab(rep_of(o))); return self; }
 void h_ZNSsD1Ev(string *self) { rep_dispose(rep_of(self)); }
 
 string *h_ZNSsaSERKSs(string *self, const string *o)
@@ -187,7 +190,7 @@ string *h_ZNSsaSERKSs(string *self, const string *o)
     if (rep_of(self) != rep_of(o)) {
         char *d = rep_grab(rep_of(o));
         rep_dispose(rep_of(self));
-        self->p = d;
+        self->gp = GA(d);
     }
     return self;
 }
@@ -200,34 +203,34 @@ string *h_ZNSsaSEPKc(string *self, const char *s) { return h_ZNSs6assignEPKc(sel
 string *h_ZNSs6assignERKSsmm(string *self, const string *o, size_type pos, size_type n)
 {
     check_pos(o, pos, "basic_string::assign");
-    return h_ZNSs6assignEPKcm(self, o->p + pos, limit(o, pos, n));
+    return h_ZNSs6assignEPKcm(self, CHARS(o) + pos, limit(o, pos, n));
 }
 
 /* access */
 
-const char *h_ZNKSs5c_strEv(const string *self) { return self->p; }
+const char *h_ZNKSs5c_strEv(const string *self) { return CHARS(self); }
 size_type h_ZNKSs4sizeEv(const string *self) { return len_of(self); }
 u32 h_ZNKSs5emptyEv(const string *self) { return len_of(self) == 0; }
-const char *h_ZNKSsixEm(const string *self, size_type i) { return self->p + i; }
-char *h_ZNSsixEm(string *self, size_type i) { leak(self); return self->p + i; }
+const char *h_ZNKSsixEm(const string *self, size_type i) { return CHARS(self) + i; }
+char *h_ZNSsixEm(string *self, size_type i) { leak(self); return CHARS(self) + i; }
 char *h_ZNSs2atEm(string *self, size_type i)
 {
     if (i >= len_of(self))
         gt_cxx_throw_range("basic_string::at");
     leak(self);
-    return self->p + i;
+    return CHARS(self) + i;
 }
-const char *h_ZNKSs5beginEv(const string *self) { return self->p; }
-const char *h_ZNKSs3endEv(const string *self) { return self->p + len_of(self); }
-char *h_ZNSs5beginEv(string *self) { leak(self); return self->p; }
-char *h_ZNSs3endEv(string *self) { leak(self); return self->p + len_of(self); }
-char *h_ZNKSs9_M_ibeginEv(const string *self) { return self->p; }
-char *h_ZNKSs7_M_iendEv(const string *self) { return self->p + len_of(self); }
+const char *h_ZNKSs5beginEv(const string *self) { return CHARS(self); }
+const char *h_ZNKSs3endEv(const string *self) { return CHARS(self) + len_of(self); }
+char *h_ZNSs5beginEv(string *self) { leak(self); return CHARS(self); }
+char *h_ZNSs3endEv(string *self) { leak(self); return CHARS(self) + len_of(self); }
+char *h_ZNKSs9_M_ibeginEv(const string *self) { return CHARS(self); }
+char *h_ZNKSs7_M_iendEv(const string *self) { return CHARS(self) + len_of(self); }
 
 /* internals the inlined code calls */
 
 Rep *h_ZNSs12_S_empty_repEv(void) { return &empty_rep.rep; }
-string *h_ZNSs12_Alloc_hiderC1EPcRKSaIcE(string *self, char *p, void *a) { (void)a; self->p = p; return self; }
+string *h_ZNSs12_Alloc_hiderC1EPcRKSaIcE(string *self, char *p, void *a) { (void)a; self->gp = GA(p); return self; }
 void h_ZNSs13_S_copy_charsEPcPKcS1_(char *p, const char *k1, const char *k2) { memcpy(p, k1, (size_t)(k2 - k1)); }
 void h_ZNSs13_S_copy_charsEPcN9__gnu_cxx17__normal_iteratorIPKcSsEES4_(char *p, const char *k1, const char *k2)
 {
@@ -249,10 +252,10 @@ void h_ZNSs7reserveEm(string *self, size_type n)
             n = r->length;
         Rep *nr = rep_create(n, r->capacity);
         if (r->length)
-            memcpy(DATA(nr), self->p, r->length);
+            memcpy(DATA(nr), CHARS(self), r->length);
         rep_set_length(nr, r->length);
         rep_dispose(r);
-        self->p = DATA(nr);
+        self->gp = GA(DATA(nr));
     }
 }
 string *h_ZNSs6appendEPKcm(string *self, const char *s, size_type n)
@@ -263,12 +266,12 @@ string *h_ZNSs6appendEPKcm(string *self, const char *s, size_type n)
 }
 string *h_ZNSs6appendEPKc(string *self, const char *s) { return h_ZNSs6appendEPKcm(self, s, (size_type)strlen(s)); }
 string *h_ZNSspLEPKc(string *self, const char *s) { return h_ZNSs6appendEPKc(self, s); }
-string *h_ZNSs6appendERKSs(string *self, const string *o) { return h_ZNSs6appendEPKcm(self, o->p, len_of(o)); }
+string *h_ZNSs6appendERKSs(string *self, const string *o) { return h_ZNSs6appendEPKcm(self, CHARS(o), len_of(o)); }
 string *h_ZNSspLERKSs(string *self, const string *o) { return h_ZNSs6appendERKSs(self, o); }
 string *h_ZNSs6appendERKSsmm(string *self, const string *o, size_type pos, size_type n)
 {
     check_pos(o, pos, "basic_string::append");
-    return h_ZNSs6appendEPKcm(self, o->p + pos, limit(o, pos, n));
+    return h_ZNSs6appendEPKcm(self, CHARS(o) + pos, limit(o, pos, n));
 }
 string *h_ZNSs6appendEmc(string *self, size_type n, u32 ch)
 {
@@ -276,7 +279,7 @@ string *h_ZNSs6appendEmc(string *self, size_type n, u32 ch)
         return self;
     size_type at = len_of(self);
     mutate(self, at, 0, n);
-    memset(self->p + at, (int)(ch & 0xFF), n);
+    memset(CHARS(self) + at, (int)(ch & 0xFF), n);
     return self;
 }
 string *h_ZNSspLEc(string *self, u32 ch) { return h_ZNSs6appendEmc(self, 1, ch); }
@@ -302,10 +305,10 @@ string *h_ZNSs5eraseEmm(string *self, size_type pos, size_type n)
 }
 char *h_ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_(string *self, char *first, char *last)
 {
-    size_type pos = (size_type)(first - self->p);
+    size_type pos = (size_type)(first - CHARS(self));
     mutate(self, pos, (size_type)(last - first), 0);
     rep_of(self)->refcount = -1;           /* returns an iterator: leaked, as libstdc++ does */
-    return self->p + pos;
+    return CHARS(self) + pos;
 }
 string *h_ZNSs7replaceEmmPKc(string *self, size_type pos, size_type n, const char *s)
 {
@@ -315,12 +318,12 @@ string *h_ZNSs7replaceEmmPKc(string *self, size_type pos, size_type n, const cha
 string *h_ZNSs7replaceEmmRKSs(string *self, size_type pos, size_type n, const string *o)
 {
     check_pos(self, pos, "basic_string::replace");
-    return replace_raw(self, pos, limit(self, pos, n), o->p, len_of(o));
+    return replace_raw(self, pos, limit(self, pos, n), CHARS(o), len_of(o));
 }
 string *h_ZNSs7replaceEN9__gnu_cxx17__normal_iteratorIPcSsEES2_PKcS4_(string *self, char *i1, char *i2,
                                                                        const char *k1, const char *k2)
 {
-    return replace_raw(self, (size_type)(i1 - self->p), (size_type)(i2 - i1), k1, (size_type)(k2 - k1));
+    return replace_raw(self, (size_type)(i1 - CHARS(self)), (size_type)(i2 - i1), k1, (size_type)(k2 - k1));
 }
 
 /* search and compare */
@@ -331,7 +334,7 @@ static size_type find_n(const string *self, const char *s, size_type pos, size_t
     if (n == 0)
         return pos <= len ? pos : NPOS;
     for (; pos + n <= len; pos++)
-        if (self->p[pos] == s[0] && !memcmp(self->p + pos, s, n))
+        if (CHARS(self)[pos] == s[0] && !memcmp(CHARS(self) + pos, s, n))
             return pos;
     return NPOS;
 }
@@ -341,13 +344,13 @@ size_type h_ZNKSs4findEPKcm(const string *self, const char *s, size_type pos)
 }
 size_type h_ZNKSs4findERKSsm(const string *self, const string *o, size_type pos)
 {
-    return find_n(self, o->p, pos, len_of(o));
+    return find_n(self, CHARS(o), pos, len_of(o));
 }
 size_type h_ZNKSs4findEcm(const string *self, u32 ch, size_type pos)
 {
     size_type len = len_of(self);
     for (; pos < len; pos++)
-        if ((u8)self->p[pos] == (u8)ch)
+        if ((u8)CHARS(self)[pos] == (u8)ch)
             return pos;
     return NPOS;
 }
@@ -358,7 +361,7 @@ size_type h_ZNKSs5rfindEPKcm(const string *self, const char *s, size_type pos)
         return NPOS;
     size_type i = len - n < pos ? len - n : pos;
     for (;; i--) {
-        if (!memcmp(self->p + i, s, n))
+        if (!memcmp(CHARS(self) + i, s, n))
             return i;
         if (!i)
             break;
@@ -369,7 +372,7 @@ size_type h_ZNKSs13find_first_ofEPKcm(const string *self, const char *s, size_ty
 {
     size_type len = len_of(self), n = (size_type)strlen(s);
     for (; n && pos < len; pos++)
-        if (memchr(s, self->p[pos], n))
+        if (memchr(s, CHARS(self)[pos], n))
             return pos;
     return NPOS;
 }
@@ -380,21 +383,21 @@ static int compare_n(const char *a, size_type na, const char *b, size_type nb)
 }
 u32 h_ZNKSs7compareERKSs(const string *self, const string *o)
 {
-    return (u32)compare_n(self->p, len_of(self), o->p, len_of(o));
+    return (u32)compare_n(CHARS(self), len_of(self), CHARS(o), len_of(o));
 }
 u32 h_ZNKSs7compareEPKc(const string *self, const char *s)
 {
-    return (u32)compare_n(self->p, len_of(self), s, (size_type)strlen(s));
+    return (u32)compare_n(CHARS(self), len_of(self), s, (size_type)strlen(s));
 }
 void h_ZNKSs6substrEmm(string *out, const string *self, size_type pos, size_type n)
 {
     check_pos(self, pos, "basic_string::substr");
-    out->p = construct(self->p + pos, limit(self, pos, n));
+    out->gp = GA(construct(CHARS(self) + pos, limit(self, pos, n)));
 }
 
 /* For other host code: a new std::string value in *out. */
-void gt_string_make(u32 out, const char *s, u32 n) { ((string *)GP(out))->p = construct(s, n); }
-const char *gt_string_cstr(u32 str) { return ((string *)GP(str))->p; }
+void gt_string_make(u32 out, const char *s, u32 n) { ((string *)GP(out))->gp = GA(construct(s, n)); }
+const char *gt_string_cstr(u32 str) { return CHARS((string *)GP(str)); }
 
 /* std::allocator<char>: stateless */
 
@@ -458,298 +461,302 @@ void h_ZNSt8ios_base4InitC1Ev(void *self) { (void)self; }
 /* red-black tree (libstdc++ 4.2 tree.cc; node = color, parent, left, right) */
 
 enum { RB_RED, RB_BLACK };
-typedef struct rbnode { u32 color; struct rbnode *parent, *left, *right; } rbnode;
+typedef struct { u32 color, parent, left, right; } rbnode;
+_Static_assert(sizeof(rbnode) == 16, "_Rb_tree_node_base is the guest's layout");
+#define N(a) ((rbnode *)GP(a))
 
-rbnode *h_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base(rbnode *x)
+u32 h_ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base(u32 x)
 {
-    if (x->right) {
-        x = x->right;
-        while (x->left)
-            x = x->left;
+    if (N(x)->right) {
+        x = N(x)->right;
+        while (N(x)->left)
+            x = N(x)->left;
     } else {
-        rbnode *y = x->parent;
-        while (x == y->right) {
+        u32 y = N(x)->parent;
+        while (x == N(y)->right) {
             x = y;
-            y = y->parent;
+            y = N(y)->parent;
         }
-        if (x->right != y)
+        if (N(x)->right != y)
             x = y;
     }
     return x;
 }
 
-rbnode *h_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base(rbnode *x)
+u32 h_ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base(u32 x)
 {
-    if (x->color == RB_RED && x->parent->parent == x) {
-        x = x->right;
-    } else if (x->left) {
-        rbnode *y = x->left;
-        while (y->right)
-            y = y->right;
+    if (N(x)->color == RB_RED && N(N(x)->parent)->parent == x) {
+        x = N(x)->right;
+    } else if (N(x)->left) {
+        u32 y = N(x)->left;
+        while (N(y)->right)
+            y = N(y)->right;
         x = y;
     } else {
-        rbnode *y = x->parent;
-        while (x == y->left) {
+        u32 y = N(x)->parent;
+        while (x == N(y)->left) {
             x = y;
-            y = y->parent;
+            y = N(y)->parent;
         }
         x = y;
     }
     return x;
 }
 
-static void rot_left(rbnode *x, rbnode **root)
+static void rot_left(u32 x, u32 *root)
 {
-    rbnode *y = x->right;
-    x->right = y->left;
-    if (y->left)
-        y->left->parent = x;
-    y->parent = x->parent;
+    u32 y = N(x)->right;
+    N(x)->right = N(y)->left;
+    if (N(y)->left)
+        N(N(y)->left)->parent = x;
+    N(y)->parent = N(x)->parent;
     if (x == *root)
         *root = y;
-    else if (x == x->parent->left)
-        x->parent->left = y;
+    else if (x == N(N(x)->parent)->left)
+        N(N(x)->parent)->left = y;
     else
-        x->parent->right = y;
-    y->left = x;
-    x->parent = y;
+        N(N(x)->parent)->right = y;
+    N(y)->left = x;
+    N(x)->parent = y;
 }
 
-static void rot_right(rbnode *x, rbnode **root)
+static void rot_right(u32 x, u32 *root)
 {
-    rbnode *y = x->left;
-    x->left = y->right;
-    if (y->right)
-        y->right->parent = x;
-    y->parent = x->parent;
+    u32 y = N(x)->left;
+    N(x)->left = N(y)->right;
+    if (N(y)->right)
+        N(N(y)->right)->parent = x;
+    N(y)->parent = N(x)->parent;
     if (x == *root)
         *root = y;
-    else if (x == x->parent->right)
-        x->parent->right = y;
+    else if (x == N(N(x)->parent)->right)
+        N(N(x)->parent)->right = y;
     else
-        x->parent->left = y;
-    y->right = x;
-    x->parent = y;
+        N(N(x)->parent)->left = y;
+    N(y)->right = x;
+    N(x)->parent = y;
 }
 
-void h_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_(u32 insert_left, rbnode *x, rbnode *p,
-                                                                         rbnode *header)
+void h_ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_(u32 insert_left, u32 x, u32 p,
+                                                                         u32 header)
 {
-    rbnode **root = &header->parent;
-    x->parent = p;
-    x->left = x->right = NULL;
-    x->color = RB_RED;
+    u32 *root = &N(header)->parent;
+    N(x)->parent = p;
+    N(x)->left = N(x)->right = 0;
+    N(x)->color = RB_RED;
     if (insert_left & 0xFF) {
-        p->left = x;
+        N(p)->left = x;
         if (p == header) {
-            header->parent = x;
-            header->right = x;
-        } else if (p == header->left) {
-            header->left = x;
+            N(header)->parent = x;
+            N(header)->right = x;
+        } else if (p == N(header)->left) {
+            N(header)->left = x;
         }
     } else {
-        p->right = x;
-        if (p == header->right)
-            header->right = x;
+        N(p)->right = x;
+        if (p == N(header)->right)
+            N(header)->right = x;
     }
-    while (x != *root && x->parent->color == RB_RED) {
-        rbnode *xpp = x->parent->parent;
-        if (x->parent == xpp->left) {
-            rbnode *y = xpp->right;
-            if (y && y->color == RB_RED) {
-                x->parent->color = RB_BLACK;
-                y->color = RB_BLACK;
-                xpp->color = RB_RED;
+    while (x != *root && N(N(x)->parent)->color == RB_RED) {
+        u32 xpp = N(N(x)->parent)->parent;
+        if (N(x)->parent == N(xpp)->left) {
+            u32 y = N(xpp)->right;
+            if (y && N(y)->color == RB_RED) {
+                N(N(x)->parent)->color = RB_BLACK;
+                N(y)->color = RB_BLACK;
+                N(xpp)->color = RB_RED;
                 x = xpp;
             } else {
-                if (x == x->parent->right) {
-                    x = x->parent;
+                if (x == N(N(x)->parent)->right) {
+                    x = N(x)->parent;
                     rot_left(x, root);
                 }
-                x->parent->color = RB_BLACK;
-                xpp->color = RB_RED;
+                N(N(x)->parent)->color = RB_BLACK;
+                N(xpp)->color = RB_RED;
                 rot_right(xpp, root);
             }
         } else {
-            rbnode *y = xpp->left;
-            if (y && y->color == RB_RED) {
-                x->parent->color = RB_BLACK;
-                y->color = RB_BLACK;
-                xpp->color = RB_RED;
+            u32 y = N(xpp)->left;
+            if (y && N(y)->color == RB_RED) {
+                N(N(x)->parent)->color = RB_BLACK;
+                N(y)->color = RB_BLACK;
+                N(xpp)->color = RB_RED;
                 x = xpp;
             } else {
-                if (x == x->parent->left) {
-                    x = x->parent;
+                if (x == N(N(x)->parent)->left) {
+                    x = N(x)->parent;
                     rot_right(x, root);
                 }
-                x->parent->color = RB_BLACK;
-                xpp->color = RB_RED;
+                N(N(x)->parent)->color = RB_BLACK;
+                N(xpp)->color = RB_RED;
                 rot_left(xpp, root);
             }
         }
     }
-    (*root)->color = RB_BLACK;
+    N(*root)->color = RB_BLACK;
 }
 
-rbnode *h_ZSt28_Rb_tree_rebalance_for_erasePSt18_Rb_tree_node_baseRS_(rbnode *z, rbnode *header)
+u32 h_ZSt28_Rb_tree_rebalance_for_erasePSt18_Rb_tree_node_baseRS_(u32 z, u32 header)
 {
-    rbnode **root = &header->parent, **leftmost = &header->left, **rightmost = &header->right;
-    rbnode *y = z, *x = NULL, *xp = NULL;
-    if (!y->left)
-        x = y->right;
-    else if (!y->right)
-        x = y->left;
+    u32 *root = &N(header)->parent, *leftmost = &N(header)->left, *rightmost = &N(header)->right;
+    u32 y = z, x = 0, xp = 0;
+    if (!N(y)->left)
+        x = N(y)->right;
+    else if (!N(y)->right)
+        x = N(y)->left;
     else {
-        y = y->right;
-        while (y->left)
-            y = y->left;
-        x = y->right;
+        y = N(y)->right;
+        while (N(y)->left)
+            y = N(y)->left;
+        x = N(y)->right;
     }
     if (y != z) {
-        z->left->parent = y;
-        y->left = z->left;
-        if (y != z->right) {
-            xp = y->parent;
+        N(N(z)->left)->parent = y;
+        N(y)->left = N(z)->left;
+        if (y != N(z)->right) {
+            xp = N(y)->parent;
             if (x)
-                x->parent = y->parent;
-            y->parent->left = x;
-            y->right = z->right;
-            z->right->parent = y;
+                N(x)->parent = N(y)->parent;
+            N(N(y)->parent)->left = x;
+            N(y)->right = N(z)->right;
+            N(N(z)->right)->parent = y;
         } else {
             xp = y;
         }
         if (*root == z)
             *root = y;
-        else if (z->parent->left == z)
-            z->parent->left = y;
+        else if (N(N(z)->parent)->left == z)
+            N(N(z)->parent)->left = y;
         else
-            z->parent->right = y;
-        y->parent = z->parent;
-        u32 t = y->color;
-        y->color = z->color;
-        z->color = t;
+            N(N(z)->parent)->right = y;
+        N(y)->parent = N(z)->parent;
+        u32 t = N(y)->color;
+        N(y)->color = N(z)->color;
+        N(z)->color = t;
         y = z;
     } else {
-        xp = y->parent;
+        xp = N(y)->parent;
         if (x)
-            x->parent = y->parent;
+            N(x)->parent = N(y)->parent;
         if (*root == z)
             *root = x;
-        else if (z->parent->left == z)
-            z->parent->left = x;
+        else if (N(N(z)->parent)->left == z)
+            N(N(z)->parent)->left = x;
         else
-            z->parent->right = x;
+            N(N(z)->parent)->right = x;
         if (*leftmost == z) {
-            if (!z->right) {
-                *leftmost = z->parent;
+            if (!N(z)->right) {
+                *leftmost = N(z)->parent;
             } else {
-                rbnode *m = x;
-                while (m->left)
-                    m = m->left;
+                u32 m = x;
+                while (N(m)->left)
+                    m = N(m)->left;
                 *leftmost = m;
             }
         }
         if (*rightmost == z) {
-            if (!z->left) {
-                *rightmost = z->parent;
+            if (!N(z)->left) {
+                *rightmost = N(z)->parent;
             } else {
-                rbnode *m = x;
-                while (m->right)
-                    m = m->right;
+                u32 m = x;
+                while (N(m)->right)
+                    m = N(m)->right;
                 *rightmost = m;
             }
         }
     }
-    if (y->color != RB_RED) {
-        while (x != *root && (!x || x->color == RB_BLACK)) {
-            if (x == xp->left) {
-                rbnode *w = xp->right;
-                if (w->color == RB_RED) {
-                    w->color = RB_BLACK;
-                    xp->color = RB_RED;
+    if (N(y)->color != RB_RED) {
+        while (x != *root && (!x || N(x)->color == RB_BLACK)) {
+            if (x == N(xp)->left) {
+                u32 w = N(xp)->right;
+                if (N(w)->color == RB_RED) {
+                    N(w)->color = RB_BLACK;
+                    N(xp)->color = RB_RED;
                     rot_left(xp, root);
-                    w = xp->right;
+                    w = N(xp)->right;
                 }
-                if ((!w->left || w->left->color == RB_BLACK) && (!w->right || w->right->color == RB_BLACK)) {
-                    w->color = RB_RED;
+                if ((!N(w)->left || N(N(w)->left)->color == RB_BLACK) && (!N(w)->right || N(N(w)->right)->color == RB_BLACK)) {
+                    N(w)->color = RB_RED;
                     x = xp;
-                    xp = xp->parent;
+                    xp = N(xp)->parent;
                 } else {
-                    if (!w->right || w->right->color == RB_BLACK) {
-                        if (w->left)
-                            w->left->color = RB_BLACK;
-                        w->color = RB_RED;
+                    if (!N(w)->right || N(N(w)->right)->color == RB_BLACK) {
+                        if (N(w)->left)
+                            N(N(w)->left)->color = RB_BLACK;
+                        N(w)->color = RB_RED;
                         rot_right(w, root);
-                        w = xp->right;
+                        w = N(xp)->right;
                     }
-                    w->color = xp->color;
-                    xp->color = RB_BLACK;
-                    if (w->right)
-                        w->right->color = RB_BLACK;
+                    N(w)->color = N(xp)->color;
+                    N(xp)->color = RB_BLACK;
+                    if (N(w)->right)
+                        N(N(w)->right)->color = RB_BLACK;
                     rot_left(xp, root);
                     break;
                 }
             } else {
-                rbnode *w = xp->left;
-                if (w->color == RB_RED) {
-                    w->color = RB_BLACK;
-                    xp->color = RB_RED;
+                u32 w = N(xp)->left;
+                if (N(w)->color == RB_RED) {
+                    N(w)->color = RB_BLACK;
+                    N(xp)->color = RB_RED;
                     rot_right(xp, root);
-                    w = xp->left;
+                    w = N(xp)->left;
                 }
-                if ((!w->right || w->right->color == RB_BLACK) && (!w->left || w->left->color == RB_BLACK)) {
-                    w->color = RB_RED;
+                if ((!N(w)->right || N(N(w)->right)->color == RB_BLACK) && (!N(w)->left || N(N(w)->left)->color == RB_BLACK)) {
+                    N(w)->color = RB_RED;
                     x = xp;
-                    xp = xp->parent;
+                    xp = N(xp)->parent;
                 } else {
-                    if (!w->left || w->left->color == RB_BLACK) {
-                        if (w->right)
-                            w->right->color = RB_BLACK;
-                        w->color = RB_RED;
+                    if (!N(w)->left || N(N(w)->left)->color == RB_BLACK) {
+                        if (N(w)->right)
+                            N(N(w)->right)->color = RB_BLACK;
+                        N(w)->color = RB_RED;
                         rot_left(w, root);
-                        w = xp->left;
+                        w = N(xp)->left;
                     }
-                    w->color = xp->color;
-                    xp->color = RB_BLACK;
-                    if (w->left)
-                        w->left->color = RB_BLACK;
+                    N(w)->color = N(xp)->color;
+                    N(xp)->color = RB_BLACK;
+                    if (N(w)->left)
+                        N(N(w)->left)->color = RB_BLACK;
                     rot_right(xp, root);
                     break;
                 }
             }
         }
         if (x)
-            x->color = RB_BLACK;
+            N(x)->color = RB_BLACK;
     }
     return y;
 }
 
 /* std::list node base (libstdc++ 4.2 list.cc; node = next, prev) */
 
-typedef struct lnode { struct lnode *next, *prev; } lnode;
+typedef struct { u32 next, prev; } lnode;
+_Static_assert(sizeof(lnode) == 8, "_List_node_base is the guest's layout");
+#define L(a) ((lnode *)GP(a))
 
-void h_ZNSt15_List_node_base4hookEPS_(lnode *self, lnode *pos)
+void h_ZNSt15_List_node_base4hookEPS_(u32 self, u32 pos)
 {
-    self->next = pos;
-    self->prev = pos->prev;
-    pos->prev->next = self;
-    pos->prev = self;
+    L(self)->next = pos;
+    L(self)->prev = L(pos)->prev;
+    L(L(pos)->prev)->next = self;
+    L(pos)->prev = self;
 }
-void h_ZNSt15_List_node_base6unhookEv(lnode *self)
+void h_ZNSt15_List_node_base6unhookEv(u32 self)
 {
-    lnode *n = self->next, *p = self->prev;
-    p->next = n;
-    n->prev = p;
+    u32 n = L(self)->next, p = L(self)->prev;
+    L(p)->next = n;
+    L(n)->prev = p;
 }
-void h_ZNSt15_List_node_base8transferEPS_S0_(lnode *self, lnode *first, lnode *last)
+void h_ZNSt15_List_node_base8transferEPS_S0_(u32 self, u32 first, u32 last)
 {
     if (self != last) {
-        last->prev->next = self;
-        first->prev->next = last;
-        self->prev->next = first;
-        lnode *tmp = self->prev;
-        self->prev = last->prev;
-        last->prev = first->prev;
-        first->prev = tmp;
+        L(L(last)->prev)->next = self;
+        L(L(first)->prev)->next = last;
+        L(L(self)->prev)->next = first;
+        u32 tmp = L(self)->prev;
+        L(self)->prev = L(last)->prev;
+        L(last)->prev = L(first)->prev;
+        L(first)->prev = tmp;
     }
 }
